@@ -1,0 +1,35 @@
+# Otter CLI: 안드로이드 태블릿을 USB로 꽂으면 서버 콘솔을 띄운다.
+#
+#   1. 안드로이드 제조사 장치가 나타나면 AOA(액세서리) 모드 전환을 시도한다.
+#   2. 전환된 장치(18d1:2d00/2d01)가 다시 나타나면 systemd가 콘솔을 시작한다.
+#
+# 끄려면: ln -s /dev/null /etc/udev/rules.d/70-otter-cli.rules && udevadm control --reload
+
+SUBSYSTEM!="usb", GOTO="otter_cli_end"
+ENV{DEVTYPE}!="usb_device", GOTO="otter_cli_end"
+ACTION=="remove", GOTO="otter_cli_end"
+
+# 액세서리 모드. "add" 뒤에 오는 "bind"·"change" 이벤트에서도 태그를 유지해야 systemd가
+# 장치를 계속 연결된 것으로 본다. 인스턴스 이름은 커널이 만든 숫자뿐이다(예: 001-005).
+ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d00|2d01", TAG+="systemd", ENV{SYSTEMD_WANTS}+="otter-cli@%E{BUSNUM}-%E{DEVNUM}.service", GOTO="otter_cli_end"
+
+# 여기부터는 꽂는 순간에만, 허브가 아닌 장치에만 적용한다. 키보드·저장장치 같은
+# 주변기기는 probe가 디스크립터를 읽어 걸러 낸다.
+ACTION!="add", GOTO="otter_cli_end"
+ATTR{bDeviceClass}=="09", GOTO="otter_cli_end"
+
+# 액세서리 모드의 나머지 변형(오디오 전용 등)에는 콘솔 통로가 없다.
+ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d0?", GOTO="otter_cli_end"
+
+# Google, Samsung, Lenovo, Xiaomi, Huawei, Honor
+ATTR{idVendor}=="18d1|04e8|17ef|2717|12d1|339b", GOTO="otter_cli_probe"
+# OPPO/realme, OnePlus, vivo, Motorola, LG, Sony
+ATTR{idVendor}=="22d9|2a70|2d95|22b8|1004|0fce", GOTO="otter_cli_probe"
+# ASUS, Amazon, Meizu, MediaTek, Unisoc
+ATTR{idVendor}=="0b05|1949|2a45|0e8d|1782", GOTO="otter_cli_probe"
+GOTO="otter_cli_end"
+
+LABEL="otter_cli_probe"
+RUN+="/usr/bin/otter-cli probe --bus %E{BUSNUM} --dev %E{DEVNUM}"
+
+LABEL="otter_cli_end"

@@ -1,0 +1,26 @@
+#!/bin/sh
+set -e
+
+# 업그레이드는 태블릿 콘솔에서 실행 중일 수 있으므로 제거할 때만 세션을 끝낸다.
+[ "$1" = remove ] || exit 0
+
+warn() {
+    echo "otter-cli: $*" >&2
+}
+
+# 세션을 끝낸 뒤 규칙 파일이 지워지기 전에 태블릿이 꽂히면 새 콘솔이 뜬다. 그 틈을 없애려고 규칙을
+# 먼저 가리고, 이미 받은 이벤트의 처리가 끝나기를 기다린다. 가린 것은 postrm이 되돌린다.
+if [ -S /run/udev/control ]; then
+    mask=/run/udev/rules.d/70-otter-cli.rules
+    mkdir -p "${mask%/*}"
+    [ -e "$mask" ] || [ -L "$mask" ] || ln -s /dev/null "$mask"
+    udevadm control --reload || warn "cannot reload udev rules; do not plug in a tablet during removal"
+    udevadm settle --timeout=10 || warn "udev is still busy; a new console may start during removal"
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl stop 'otter-cli@*.service' || warn "cannot stop the running consoles"
+    left=$(systemctl list-units --plain --no-legend \
+        --state=activating,active,deactivating 'otter-cli@*.service' | awk '{ printf "%s ", $1 }') || true
+    [ -z "$left" ] || warn "still running after removal: $left"
+fi

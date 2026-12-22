@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ]; then
+    # prerm이 가린 규칙을 되돌린다. 원래 규칙 파일은 이미 지워졌다.
+    mask=/run/udev/rules.d/70-otter-cli.rules
+    if [ "$(readlink "$mask" || true)" = /dev/null ]; then
+        rm -f "$mask"
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || echo "otter-cli: cannot reload systemd" >&2
+    fi
+    if [ -S /run/udev/control ]; then
+        udevadm control --reload || echo "otter-cli: cannot reload udev rules" >&2
+    fi
+fi

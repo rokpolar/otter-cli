@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/otter-proto", "crates/otter-server", "crates/otter-client-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+publish = false
+
+[workspace.dependencies]
+otter-proto = { path = "crates/otter-proto" }
+clap = { version = "4.6", features = ["derive"] }
+libc = "0.2"
+nix = { version = "0.32", features = ["fs", "hostname", "poll", "process", "signal", "term", "user"] }
+nusb = "0.2.9"
+serde_json = "1"
+shlex = "2.0"
+signal-hook = "0.4"
+vt100 = "0.18"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+# 서버에 상주 설치되는 바이너리이므로 속도보다 크기를 우선한다.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

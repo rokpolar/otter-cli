@@ -1,0 +1,28 @@
+[Unit]
+Description=Otter CLI console on USB device %i
+Documentation=file:///usr/share/doc/otter-cli/README.md
+
+# 네트워크나 multi-user.target에 기대지 않아 rescue.target에서도 동작한다.
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service
+Conflicts=shutdown.target
+Before=shutdown.target
+# 콘솔에서 `systemctl rescue`를 실행해도 그 콘솔이 끊기지 않게 한다.
+IgnoreOnIsolate=yes
+
+# /dev/bus/usb/001/005의 유닛 이름은 dev-bus-usb-001-005.device이다.
+# 케이블이 뽑히면 systemd도 이 서비스를 멈춘다.
+BindsTo=dev-bus-usb-%i.device
+After=dev-bus-usb-%i.device
+
+# 실패했더라도 유닛 상태를 메모리에 남기지 않는다.
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/otter-cli serve --device %i
+# 다시 꽂을 때 udev가 새 주소로 시작하므로 재시작하지 않는다.
+Restart=no
+# 셸 정리(SIGHUP -> SIGTERM -> SIGKILL)는 otter-cli가 직접 한다.
+KillMode=mixed
+TimeoutStopSec=10
