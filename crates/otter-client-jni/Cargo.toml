@@ -1,0 +1,21 @@
+[package]
+name = "otter-client-jni"
+description = "Otter CLI tablet side: JNI bindings for the Android app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib은 앱이 불러오는 libotter_client_jni.so, rlib은 테스트용이다.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni.workspace = true
+otter-client-core.workspace = true
+
+[dev-dependencies]
+otter-proto.workspace = true
+
+[lints]
+workspace = true

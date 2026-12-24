@@ -6,10 +6,6 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[lib]
-# cdylib은 안드로이드 JNI용, rlib은 테스트와 예제용이다.
-crate-type = ["cdylib", "rlib"]
-
 [dependencies]
 otter-proto.workspace = true
 vt100.workspace = true

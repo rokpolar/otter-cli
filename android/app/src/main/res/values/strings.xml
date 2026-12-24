@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Otter CLI</string>
+
+    <string name="waiting_title">리눅스 서버에 USB 케이블을 꽂아주세요</string>
+    <string name="waiting_hint">서버에 otter-cli가 설치되어 있으면 로그인 화면이 바로 뜹니다.</string>
+    <string name="tcp_open">TCP로 접속 (개발용)</string>
+
+    <string name="status_waiting">연결 대기 중</string>
+    <string name="status_connecting">연결 중…</string>
+    <string name="connecting_hint">서버의 응답을 기다리고 있습니다.</string>
+    <string name="badge_shell">인증 없는 셸</string>
+    <string name="badge_custom_login">사용자 지정 로그인</string>
+
+    <string name="font_smaller">글자 작게</string>
+    <string name="font_larger">글자 크게</string>
+    <string name="paste">붙여넣기</string>
+    <string name="keyboard">키보드</string>
+    <string name="keyboard_toggle">키보드 열기/닫기</string>
+    <string name="disconnect">연결 종료</string>
+    <string name="cancel">취소</string>
+
+    <string name="tcp_title">TCP로 접속</string>
+    <string name="tcp_message">개발용입니다. 암호화하지 않으므로 에뮬레이터나 adb reverse로만 쓰세요.</string>
+    <string name="tcp_address">주소</string>
+    <string name="tcp_connect">접속</string>
+    <string name="tcp_invalid">호스트:포트 형식으로 입력하세요.</string>
+
+    <string name="disconnect_title">연결을 끝낼까요?</string>
+    <string name="disconnect_message">서버의 셸도 함께 끝납니다.</string>
+
+    <string name="paste_title">%d줄을 붙여넣을까요?</string>
+    <string name="paste_message">줄바꿈마다 명령이 실행될 수 있습니다.</string>
+    <string name="paste_empty">클립보드에 텍스트가 없습니다.</string>
+    <string name="send_too_large">한 번에 1 MiB까지만 보낼 수 있습니다.</string>
+    <string name="send_full">서버가 입력을 받지 않고 있어 보내지 못했습니다.</string>
+
+    <string name="ended_local">연결을 끝냈습니다.</string>
+    <string name="ended_shell_exited">서버의 셸이 끝났습니다.</string>
+    <string name="ended_server_shutdown">서버의 otter-cli가 종료되었습니다.</string>
+    <string name="ended_unsupported_version">서버와 앱의 버전이 맞지 않습니다. 둘 다 최신 버전으로 바꿔주세요.</string>
+    <string name="ended_server_error">서버가 로그인 프로그램을 실행하지 못했습니다. 서버에서 journalctl -t otter-cli를 확인하세요.</string>
+    <string name="ended_server_other">서버가 연결을 끝냈습니다. (코드 %d)</string>
+    <string name="ended_disconnected">연결이 끊어졌습니다. (%s)</string>
+    <string name="ended_protocol_error">서버의 응답을 해석하지 못했습니다. (%s)</string>
+    <string name="ended_ready_timeout">서버가 응답하지 않습니다. 서버에 otter-cli가 설치되어 있는지 확인하세요.</string>
+    <string name="ended_timeout">서버가 응답을 멈춰 연결을 끊었습니다.</string>
+    <string name="ended_open_failed">연결하지 못했습니다. (%s)</string>
+    <string name="ended_permission_denied">USB 사용을 허용해야 연결할 수 있습니다.</string>
+    <string name="replug">다시 연결하려면 케이블을 뽑았다가 꽂아주세요.</string>
+    <string name="accessory_unavailable">USB 액세서리를 열 수 없습니다</string>
+</resources>

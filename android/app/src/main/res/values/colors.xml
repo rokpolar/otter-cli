@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#0D1615</color>
+    <color name="surface">#1A2726</color>
+    <color name="surface_pressed">#2B3D3B</color>
+    <color name="ink">#EAF2F0</color>
+    <color name="ink_muted">#9FB3AF</color>
+    <color name="river">#62C5CD</color>
+    <color name="on_river">#05282B</color>
+    <color name="urchin">#FF9683</color>
+    <color name="kelp">#E3C23C</color>
+    <color name="on_kelp">#2B2300</color>
+    <color name="line_strong">#738985</color>
+</resources>

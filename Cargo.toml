@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/otter-proto", "crates/otter-server", "crates/otter-client-core"]
+members = [
+    "crates/otter-proto",
+    "crates/otter-server",
+    "crates/otter-client-core",
+    "crates/otter-client-jni",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,7 +15,9 @@ publish = false
 
 [workspace.dependencies]
 otter-proto = { path = "crates/otter-proto" }
+otter-client-core = { path = "crates/otter-client-core" }
 clap = { version = "4.6", features = ["derive"] }
+jni = "0.22"
 libc = "0.2"
 nix = { version = "0.32", features = ["fs", "hostname", "poll", "process", "signal", "term", "user"] }
 nusb = "0.2.9"

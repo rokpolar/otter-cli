@@ -3,7 +3,8 @@ use std::num::NonZeroU16;
 use otter_proto::TermSize;
 pub use vt100::Color;
 
-/// 화면 한 칸. 한글처럼 두 칸을 차지하는 글자는 첫 칸에 `wide`로 나오고 다음 칸은 비어 있다.
+/// 화면 한 칸. 한글처럼 두 칸을 차지하는 글자는 첫 칸에 `wide`로 나오고, 다음 칸은 글자 없이 색과
+/// 속성만 같다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     /// 결합 문자를 포함할 수 있다. 빈 칸은 빈 문자열.
@@ -31,6 +32,8 @@ pub struct Cursor {
 pub struct Screen {
     pub size: TermSize,
     pub cursor: Cursor,
+    /// 최신 화면에서 위로 올려 본 줄 수. 0이면 최신 화면.
+    pub scrollback: usize,
     cells: Vec<Cell>,
 }
 
@@ -115,22 +118,30 @@ impl Terminal {
         Screen {
             size,
             cursor: self.cursor(),
+            scrollback: self.screen().scrollback(),
             cells,
         }
     }
 
     fn cell(&self, row: u16, col: u16) -> Cell {
-        let cell = self.screen().cell(row, col).expect("inside the grid");
+        let at = |col| self.screen().cell(row, col).expect("inside the grid");
+        let cell = at(col);
+        // vt100은 두 칸짜리 글자의 뒤 칸에 색을 남기지 않는다. 그대로 그리면 배경이 반만 칠해진다.
+        let style = if cell.is_wide_continuation() && col > 0 {
+            at(col - 1)
+        } else {
+            cell
+        };
         Cell {
             text: cell.contents().to_owned(),
-            fg: cell.fgcolor(),
-            bg: cell.bgcolor(),
+            fg: style.fgcolor(),
+            bg: style.bgcolor(),
             wide: cell.is_wide(),
-            bold: cell.bold(),
-            dim: cell.dim(),
-            italic: cell.italic(),
-            underline: cell.underline(),
-            inverse: cell.inverse(),
+            bold: style.bold(),
+            dim: style.dim(),
+            italic: style.italic(),
+            underline: style.underline(),
+            inverse: style.inverse(),
         }
     }
 
@@ -143,9 +154,11 @@ impl Terminal {
         }
     }
 
-    /// 최신 화면에서 위로 `lines`줄 올려 본다. 0이면 최신 화면.
-    pub fn scroll_to(&mut self, lines: usize) {
-        self.parser.screen_mut().set_scrollback(lines);
+    /// 최신 화면에서 위로 `lines`줄 올려 보고, 실제로 올라간 줄 수를 돌려준다. 0이면 최신 화면.
+    pub fn scroll_to(&mut self, lines: usize) -> usize {
+        let screen = self.parser.screen_mut();
+        screen.set_scrollback(lines);
+        screen.scrollback()
     }
 
     pub fn application_cursor(&self) -> bool {
@@ -253,6 +266,15 @@ mod tests {
     }
 
     #[test]
+    fn both_halves_of_a_wide_character_share_their_style() {
+        let screen = terminal("\x1b[7;44m한\x1b[0m.").snapshot();
+        let [first, second, after] = [0, 1, 2].map(|col| screen.cell(0, col).unwrap());
+        assert!(first.wide && first.inverse && first.bg == Color::Idx(4));
+        assert!(!second.wide && second.inverse && second.bg == Color::Idx(4));
+        assert!(!after.inverse && after.bg == Color::Default);
+    }
+
+    #[test]
     fn combining_characters_and_emoji_stay_in_one_cell() {
         let terminal = terminal("e\u{301}x🦦y");
         let screen = terminal.snapshot();
@@ -297,9 +319,12 @@ mod tests {
     fn scrollback_is_visible_on_request() {
         let mut terminal = terminal("1\r\n2\r\n3\r\n4\r\n5\r\n6");
         assert_eq!(terminal.snapshot().text(), "3\n4\n5\n6");
-        terminal.scroll_to(2);
+        assert_eq!(terminal.scroll_to(2), 2);
         assert_eq!(terminal.snapshot().text(), "1\n2\n3\n4");
-        terminal.scroll_to(0);
+        // 지난 출력보다 더 올릴 수는 없다. 앱은 이 값으로 드래그가 멈출 곳을 안다.
+        assert_eq!(terminal.scroll_to(usize::MAX), 2);
+        assert_eq!(terminal.snapshot().scrollback, 2);
+        assert_eq!(terminal.scroll_to(0), 0);
         assert_eq!(terminal.snapshot().text(), "3\n4\n5\n6");
     }
 

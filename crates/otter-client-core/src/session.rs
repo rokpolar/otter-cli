@@ -111,7 +111,7 @@ pub enum SendError {
     NotReady,
     /// 서버가 밀린 입력을 받아 가지 않음. 나중에 다시 시도할 수 있다.
     Full,
-    /// 한 번에 보낼 수 있는 크기(1 MiB)를 넘음. 다시 시도해도 같다.
+    /// 원문이나 보낼 바이트가 한 번에 보낼 수 있는 크기(1 MiB)를 넘음. 다시 시도해도 같다.
     TooLarge,
     /// 닫히는 중이거나 닫힘. 이유는 [`ClientSession::phase`]가 알려 준다.
     Closed,
@@ -328,31 +328,45 @@ impl ClientSession {
         }
     }
 
-    /// 최신 화면에서 위로 `lines`줄 올려 본다. 0이면 최신 화면.
-    pub fn scroll_to(&self, lines: usize) {
-        self.shared.update(|state| state.terminal.scroll_to(lines));
+    /// 최신 화면에서 위로 `lines`줄 올려 본다. 0이면 최신 화면. 지난 출력이 그보다 적으면 맨 위에서
+    /// 멈추고, 실제로 올라간 줄 수를 돌려준다.
+    pub fn scroll_to(&self, lines: usize) -> usize {
+        self.shared.update(|state| state.terminal.scroll_to(lines))
     }
 
     pub fn send_key(&self, key: Key, modifiers: Modifiers) -> Result<(), SendError> {
-        self.send_input(|terminal| encode_key(key, modifiers, terminal.application_cursor()))
+        self.send_input(0, |terminal| {
+            encode_key(key, modifiers, terminal.application_cursor())
+        })
     }
 
     /// IME가 확정한 문자열을 그대로 보낸다.
     pub fn send_text(&self, text: &str) -> Result<(), SendError> {
-        self.send_input(|_| text.into())
+        self.send_input(text.len(), |_| text.into())
     }
 
     /// 길어도 바로 반환하고, 뒤에서 나누어 보낸다.
     pub fn paste(&self, text: &str) -> Result<(), SendError> {
-        self.send_input(|terminal| encode_paste(text, terminal.bracketed_paste()))
+        self.send_input(text.len(), |terminal| {
+            encode_paste(text, terminal.bracketed_paste())
+        })
     }
 
-    fn send_input(&self, encode: impl FnOnce(&Terminal) -> Vec<u8>) -> Result<(), SendError> {
+    /// `source_len`은 인코딩하기 전 원문의 바이트 수.
+    fn send_input(
+        &self,
+        source_len: usize,
+        encode: impl FnOnce(&Terminal) -> Vec<u8>,
+    ) -> Result<(), SendError> {
         let state = self.shared.lock();
         match state.phase {
             Phase::Connecting => return Err(SendError::NotReady),
             Phase::Ready(_) => {}
             Phase::Closing(_) | Phase::Closed(_) => return Err(SendError::Closed),
+        }
+        // 원문부터 검사해, 거대한 클립보드를 거절하려고 그 사본을 여러 벌 만들지 않는다.
+        if source_len > MAX_PENDING_BYTES {
+            return Err(SendError::TooLarge);
         }
         // 잠금을 잡은 채 넣는다. 놓은 틈에 서버가 화면을 지우면, 이전 화면을 보고 친 입력이 그 확인
         // 응답(PONG)보다 뒤에 나가 새 로그인 화면으로 들어간다.

@@ -6,8 +6,8 @@
  안드로이드 태블릿                                리눅스 서버
 ┌──────────────────────────────┐            ┌──────────────────────────────────┐
 │ Kotlin: 화면, 한글 IME, 키바   │            │ udev ──> otter-cli probe (약 3초 안) │
-│            (다음 단계)        │  USB (AOA) │                                  │
-│ ────────── JNI ───────────── │<──────────>│ systemd ──> otter-cli serve      │
+│                              │  USB (AOA) │                                  │
+│ ───── otter-client-jni ───── │<──────────>│ systemd ──> otter-cli serve      │
 │ otter-client-core            │  Bulk      │               │ PTY              │
 │   세션 · VT100 화면 · 키 입력  │  IN/OUT    │               └─ /bin/login ─ 셸 │
 └──────────────────────────────┘            └──────────────────────────────────┘
@@ -18,7 +18,8 @@
 | --- | --- |
 | `otter-proto` | 프레임과 패킷, 읽기·쓰기 전송로 추상화. 외부 의존성 없음 |
 | `otter-server` | AOA 전환, USB 연결, PTY와 자식 프로세스 관리, 설치 점검 |
-| `otter-client-core` | 태블릿 쪽 세션, 터미널 화면 상태, 키 인코딩. `cdylib` + `rlib` |
+| `otter-client-core` | 태블릿 쪽 세션, 터미널 화면 상태, 키 인코딩. 안드로이드를 모르는 순수 Rust |
+| `otter-client-jni` | 코어를 `libotter_client_jni.so`로 내보내는 얇은 계층. fd 소유권, 세션 번호, 화면 직렬화 |
 
 터미널 해석과 프로토콜을 Rust에 두어 안드로이드 없이 테스트하고, Kotlin에는 화면 그리기와 IME처럼 플랫폼이 필요한 일만 남깁니다. 서버는 비동기 런타임 없이 스레드와 큐로만 동작하며 `libusb`도 필요 없습니다. 릴리스 바이너리는 1 MB 미만의 musl 정적 파일입니다.
 
@@ -116,56 +117,78 @@ udev 규칙은 액세서리 장치에 `add`뿐 아니라 `remove`를 제외한 �
 - **한글 자판 상태의 단축키를 지원합니다.** `Ctrl+ㅊ`은 같은 자리의 `Ctrl+C`로 보냅니다.
 - **붙여넣기는 bracketed paste로 감쌉니다.** 셸이 지원하면 여러 줄을 붙여넣어도 바로 실행되지 않습니다.
 
-## 안드로이드 앱 연동 (다음 단계)
+## 안드로이드 앱
 
-`res/xml/accessory_filter.xml`:
-
-```xml
-<resources>
-    <usb-accessory manufacturer="OtterCLI" model="ServerConsole" version="1.0" />
-</resources>
+```text
+ UI 스레드                                            세션 스레드 (연결마다 하나)
+ MainActivity ─ TerminalView, ExtraKeysView           ConsoleSession.run
+      │ 입력, 크기                  화면, 단계 │              │ waitUpdate → snapshot → 해석
+      └──> ConsoleController <────────────────┴──────────────┘
+                   │ NativeBridge (JNI)
+                   └──> otter-client-jni: 번호 → Arc<ClientSession>
 ```
 
-### fd 소유권
+| 파일 | 책임 |
+| --- | --- |
+| `AccessoryLink` | 케이블이 꽂히고 뽑히는 이벤트, 이미 꽂힌 장치 확인, USB 권한 |
+| `ConsoleController` | 보여 줄 상태와 연결 순서. 프로세스에 하나뿐이라 액티비티가 다시 만들어져도 연결이 유지됨 |
+| `ConsoleSession` | 연결 하나의 스레드. 여는 일과 화면 해석을 UI 스레드 밖에서 처리 |
+| `terminal/` | 칸 수 계산, 색, 그리기, 터치 |
+| `input/` | IME 조합, 물리 키, 보조 키바, 붙여넣기 확인 |
 
-`UsbManager.openAccessory()`가 준 `ParcelFileDescriptor`는 **`detachFd()`로 소유권을 Rust에 넘깁니다.**
+안드로이드 API가 필요 없는 부분(상태 전이, IME 조합, 키 해석, 칸 수, 디코더)은 따로 떼어 JVM 단위 테스트로 확인합니다.
 
-```kotlin
-val fd = usbManager.openAccessory(accessory)?.detachFd() ?: return
-nativeStart(fd, cols, rows)     // 이 뒤로 자바는 fd를 쓰거나 닫지 않는다.
-```
+### 연결
 
-```rust
-// SAFETY: 자바가 detachFd()로 소유권을 넘겼으므로 이 fd를 닫는 쪽은 여기뿐이다.
-let file = unsafe { File::from_raw_fd(fd) };
-let transport = Transport::new(file.try_clone()?, file, || {});
-let session = ClientSession::start(transport, ClientConfig { cols, rows, ..Default::default() });
-```
+앱은 `res/xml/accessory_filter.xml`의 식별자(`OtterCLI`/`ServerConsole`/`1.0`)로 열립니다. 이미 꽂힌 상태에서 앱을 직접 열면 `getAccessoryList()`로 찾아 권한을 요청합니다.
 
-- `getFd()`가 준 번호를 `from_raw_fd`에 넘기면 안 됩니다. 자바와 Rust가 같은 fd를 두 번 닫고, 그 사이 같은 번호를 받은 다른 파일이 닫힐 수 있습니다.
-- `detachFd()` 뒤에는 `ParcelFileDescriptor.close()`를 부르지 않습니다. JNI 호출이 세션을 만들기 전에 실패하더라도 fd를 닫는 책임은 Rust에 있으므로, 받자마자 `File`이나 `OwnedFd`로 감쌉니다.
-- 자바가 원본을 계속 가져야 한다면 Rust는 `BorrowedFd::borrow_raw(fd).try_clone_to_owned()`(`dup`)로 만든 사본만 소유하고, 원본은 자바가 닫습니다. 액세서리는 사본까지 모두 닫혀야 풀립니다.
+**꽂을 때마다 한 번만 자동으로 연결합니다.** 세션이 끝나면 서버 프로세스도 끝나므로, 꽂힌 채로 다시 열어 봐야 `READY`가 오지 않습니다. 앱은 끝난 이유와 함께 케이블을 다시 꽂으라고 안내합니다.
+
+**한 번에 하나만 엽니다.** 액세서리는 이전 fd가 모두 닫혀야 다시 열리므로, 새 연결은 이전 세션이 `Closed`가 될 때까지 기다립니다. 화면은 기다리지 않고 바로 대기 화면으로 돌아갑니다.
+
+앱을 화면에서 치우면(`isFinishing`) 연결을 끝냅니다. 홈 화면으로 나가면 잠시 유지되지만, 시스템이 뒤에 있는 앱을 멈추면 끊깁니다(에뮬레이터에서는 10여 초 뒤). 그래서 연결된 동안에는 화면을 켜 둡니다.
+
+### JNI 경계
+
+**fd 소유권.** `UsbManager.openAccessory()`가 준 `ParcelFileDescriptor`는 `detachFd()`로 소유권을 Rust에 넘깁니다.
+
+- `connectAccessoryFd`는 받자마자 `File::from_raw_fd`로 감쌉니다. 그 뒤에 실패해도 Rust가 닫으므로, 자바는 예외가 나더라도 fd를 닫거나 쓰지 않습니다.
+- `getFd()`가 준 번호를 넘기면 안 됩니다. 자바와 Rust가 같은 fd를 두 번 닫고, 그 사이 같은 번호를 받은 다른 파일이 닫힐 수 있습니다.
+
+**세션 번호.** 자바는 포인터가 아니라 표의 번호를 들고 있습니다. 번호는 다시 쓰지 않으므로, 한 스레드가 `waitUpdate`로 기다리는 동안 다른 스레드가 `destroy`를 부르거나 버린 번호를 또 써도 해제된 메모리에 닿지 않습니다. 버린 번호는 닫힌 세션처럼 동작합니다.
+
+**화면 전달.** 셀마다 JNI를 건너지 않고 화면 전체를 `ByteArray` 하나로 넘깁니다. 색은 앞 셀과 다를 때만 적어 일반 글자는 셀당 2~3바이트입니다. 형식은 `crates/otter-client-jni/src/wire.rs`에 있고, 같은 기준값 파일(`tests/golden/snapshot.bin`)을 Rust와 Kotlin 테스트가 함께 읽어 한쪽만 바뀌면 실패합니다.
+
+**막히는 함수.** `connectTcp`(주소마다 최대 10초)와 `waitUpdate`뿐이며 세션 스레드에서만 부릅니다. 나머지는 UI 스레드에서 불러도 됩니다.
+
+릴리스 빌드는 `panic = "abort"`입니다. Rust 코드의 버그로 패닉이 나면 예외로 바뀌지 않고 앱이 종료됩니다.
 
 ### 종료
 
-세션은 `Connecting → Ready → Closing → Closed`로만 나아갑니다. 어떤 이유로 끝나든 `CLOSE`를 보내고(최대 1초), 전송로의 `shutdown`을 부르고, 스레드가 모두 끝난 뒤에 `Closed`가 됩니다. **액세서리를 다시 여는 것은 `Closed` 뒤에 해야 합니다.**
+세션은 `Connecting → Ready → Closing → Closed`로만 나아갑니다. 어떤 이유로 끝나든 `CLOSE`를 보내고(최대 1초), 전송로의 `shutdown`을 부르고, 스레드가 모두 끝난 뒤에 `Closed`가 됩니다.
 
-- `close`는 바로 반환하므로 UI 스레드에서 불러도 됩니다. `wait_closed(제한 시간)`과 `join`은 막히므로 작업 스레드에서 부릅니다. `join`에는 제한 시간이 없습니다.
-- 위 예제의 `shutdown`은 비어 있습니다. 액세서리 fd의 `read()`는 다른 스레드에서 fd를 닫아도 깨어나지 않는 기기가 있어, 이 경우 읽기 스레드가 케이블을 뽑을 때까지 남고 세션도 그때까지 `Closing`에 머뭅니다. 읽기를 중단시키는 방법은 실제 기기에서 확인한 뒤 `shutdown`에 넣어야 합니다.
+액세서리의 `shutdown`은 비어 있습니다. fd의 `read()`는 다른 스레드에서 fd를 닫아도 깨어나지 않는 기기가 있어, 케이블을 꽂아 둔 채 연결을 끝내면 읽기 스레드가 남고 세션도 케이블을 뽑을 때까지 `Closing`에 머뭅니다. 어차피 다시 접속하려면 뽑았다 꽂아야 하므로 사용에는 지장이 없습니다.
 
 ### 화면과 입력
 
-| 앱에서 일어난 일 | 코어 호출 |
+| 앱에서 일어난 일 | 처리 |
 | --- | --- |
-| IME `commitText` (조합 중인 글자는 화면에만 표시) | `send_text` |
-| 보조 키바, 물리 키보드 | `send_key(Key, Modifiers)` |
-| 붙여넣기 (1 MiB까지) | `paste` |
-| 키보드가 열리거나 화면이 회전함 | 글자 크기로 `cols`/`rows`를 계산해 `resize` |
-| 화면을 위로 밀어 지난 출력 보기 | `scroll_to` |
-| 렌더링 스레드 | `wait_update`로 대기 후 `snapshot`으로 화면 사본을 받아 그림 |
-| 연결 상태 표시 | `phase` (`READY.flags`의 경고 포함) |
-| `ACTION_USB_ACCESSORY_DETACHED`, 액티비티 종료 | `close` |
+| 키보드가 열리거나 닫힘, 회전, 글자 크기 변경 | 터미널 뷰의 높이가 바뀌고, 칸 수를 다시 계산해 `resize`. 키보드 높이는 `WindowInsetsCompat.Type.ime()`으로 얻음 |
+| 한글 조합 중 | 커서 위치에 겹쳐 그리기만 하고 보내지 않음. 확정되면 `sendText` |
+| 영문 조합 중 | 바로 보내고, 키보드가 고치면 달라진 만큼 지우고 다시 보냄 |
+| 조합 중에 보조 키바를 누름 | 조합하던 글자를 먼저 확정해 보낸 뒤 그 키를 보냄 |
+| 보조 키바의 `CTRL`이 켜진 채 글자를 침 | `sendKey`로 보냄. `ㅊ`도 `Ctrl+C`가 됨 |
+| 키보드가 여러 줄을 한꺼번에 확정함 | 클립보드 버튼으로 보고 붙여넣기와 같이 확인 |
+| 물리 키보드 | `onKeyDown`에서 `sendKey`. Ctrl·Alt 조합은 `onKeyPreIme`에서 IME보다 먼저 받음. Gboard의 한글 자판은 `Ctrl+C`를 `ㅊ`으로 삼킴 |
 
-입력 함수는 막히지 않고 `Result`를 돌려줍니다. `Full`은 서버가 밀린 입력(1 MiB 또는 1024개)을 받아 가지 않는다는 뜻이고, `Closed`는 다시 시도해도 소용없습니다. 어느 오류든 입력의 일부만 보내지는 않습니다. `snapshot`은 사본이라 그리는 동안 다른 메서드를 불러도 서로 막히지 않습니다.
+삼성 키보드 등은 자동 완성이 켜져 있으면 영문도 단어가 끝날 때까지 "조합 중"으로 알립니다. 한글처럼 기다리면 `vim`의 명령이나 `Tab` 완성이 듣지 않아 영문만 따로 처리합니다.
 
-남은 일은 `jni` 바인딩, `cargo-ndk` 빌드, 터미널 뷰, 한글 IME와 보조 키바, 실제 기기 검증입니다.
+입력 함수는 막히지 않고 결과를 돌려줍니다. 한 번에 1 MiB까지 보낼 수 있고, 넘으면 인코딩하기 전에 거절합니다. 어느 오류든 입력의 일부만 보내지는 않습니다.
+
+### 확인하지 못한 것
+
+실제 태블릿이 있어야 합니다.
+
+- 액세서리 fd의 읽기·쓰기, 케이블 분리, 권한 대화 상자
+- 삼성 키보드와 북커버. 에뮬레이터에서는 Gboard의 한글·영문 자판과 가상의 물리 키 입력을 확인함
+- 두 손가락으로 벌려 글자 크기를 바꾸는 동작. 같은 함수를 쓰는 `A-` `A+`는 확인함

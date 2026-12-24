@@ -7,7 +7,7 @@
 - **뽑으면 다시 0개로 돌아갑니다.** 로그인 셸을 정리하고 `otter-cli`도 끝납니다. 접속 기록은 저널과 PAM 로그에 남고, `nohup`이나 `tmux`로 떼어 낸 작업은 SSH처럼 계속 실행됩니다([정리 범위](docs/DESIGN.md#프로세스-정리-범위)).
 - **`rescue.target`에서도 동작합니다.** 네트워크가 필요 없습니다. 단, 복구 모드에서는 보통 root만 로그인할 수 있으므로 root 비밀번호가 있어야 합니다([조건](docs/DESIGN.md#rescuetarget)).
 
-> **현재 상태:** 서버와 태블릿용 Rust 코어까지 구현되어 있습니다. 태블릿에 설치할 안드로이드 앱은 다음 단계이며, 그 전에는 [TCP 모드](#태블릿-없이-실행해-보기)로 확인할 수 있습니다.
+> **현재 상태:** 서버와 안드로이드 앱이 모두 구현되어 있습니다. 앱은 에뮬레이터에서 TCP로 확인했고, **실제 태블릿을 USB로 연결하는 시험은 아직 하지 않았습니다.**
 
 ## 서버에 설치
 
@@ -31,6 +31,38 @@ consoles:      none (dormant)
 ```sh
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 ```
+
+## 태블릿에 앱 설치
+
+안드로이드 10(API 29) 이상이 필요합니다. 기존 Otter 앱과 함께 설치할 수 있고 서로의 연결을 가로채지 않습니다.
+
+```sh
+android/build-native.sh                       # Rust 코어를 ABI 3종의 .so로 빌드
+cd android && ./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+설치한 뒤 케이블을 꽂으면 안드로이드가 앱을 열지 묻습니다. "항상 열기"를 선택하면 다음부터는 바로 로그인 화면이 뜹니다.
+
+처음 빌드한다면 도구를 준비합니다.
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk --locked
+sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;28.2.13676358"
+export ANDROID_HOME=<SDK 위치>                 # 또는 android/local.properties에 sdk.dir
+export JAVA_HOME=<JDK 17 이상>                 # Android Studio에 든 JDK도 가능
+```
+
+### 화면과 키
+
+| 동작 | 방법 |
+| --- | --- |
+| 글자 크기 | 두 손가락으로 벌리기, 위쪽의 `A-` `A+` |
+| 지난 출력 보기 | 위아래로 밀기. 입력하면 최신 화면으로 돌아옴 |
+| 키보드 열기 | 화면을 누르거나 `⌨` |
+| `CTRL`, `ALT` | 한 번 누르면 다음 키에만, 두 번 누르면 잠금, 세 번째에 풀림 |
+| 붙여넣기 | 위쪽의 `붙여넣기` 또는 물리 키보드의 `Ctrl+Shift+V`. 줄바꿈이 있으면 먼저 확인 |
 
 ## 명령
 
@@ -61,7 +93,7 @@ cargo run -p otter-server -- serve --tcp 127.0.0.1:27184 --shell /bin/sh
 cargo run -p otter-client-core --example console    # 다른 터미널에서
 ```
 
-TCP 모드는 암호화하지 않으므로 루프백 주소만 허용합니다. 안드로이드 에뮬레이터에서는 `10.0.2.2:27184`로 접속합니다. `--shell`로 띄운 동안에는 같은 컴퓨터의 다른 사용자도 인증 없이 접속할 수 있으니 공용 컴퓨터에서는 쓰지 마세요.
+TCP 모드는 암호화하지 않으므로 루프백 주소만 허용합니다. 앱에서는 첫 화면의 `TCP로 접속 (개발용)`을 눌러 접속합니다. 에뮬레이터는 기본값인 `10.0.2.2:27184`를 그대로 쓰고, 실제 태블릿은 `adb reverse tcp:27184 tcp:27184`를 실행한 뒤 `127.0.0.1:27184`로 접속합니다. 맥에서 기존 Otter 앱이 켜져 있으면 같은 포트를 쓰므로, `otter-cli serve`가 꺼진 동안에는 Otter에 접속되어 "응답을 해석하지 못했습니다"라고 나옵니다. `--shell`로 띄운 동안에는 같은 컴퓨터의 다른 사용자도 인증 없이 접속할 수 있으니 공용 컴퓨터에서는 쓰지 마세요.
 
 ## 문제 해결
 
@@ -69,7 +101,7 @@ TCP 모드는 암호화하지 않으므로 루프백 주소만 허용합니다. 
 | --- | --- |
 | 꽂아도 반응이 없음 | `lsusb`로 장치의 `bus`/`dev`를 찾아 `sudo otter-cli probe --bus <n> --dev <n>`을 실행하면 이유가 나옵니다. udev가 실행한 `probe`의 메시지는 저널에 기본으로 남지 않습니다. |
 | 태블릿 제조사가 목록에 없음 | [`70-otter-cli.rules`](packaging/udev/70-otter-cli.rules)를 `/etc/udev/rules.d/`에 복사해 제조사 ID를 추가하고 `sudo udevadm control --reload` |
-| 연결이 끊긴 뒤 다시 뜨지 않음 | 케이블을 뽑았다가 다시 꽂습니다. |
+| 연결이 끊긴 뒤 다시 뜨지 않음 | 케이블을 뽑았다가 다시 꽂습니다. 앱도 꽂을 때마다 한 번만 자동으로 연결합니다. |
 | `probe`가 안드로이드 기기를 `skipped`라고 함 | 가상 CD 같은 저장장치를 함께 노출하면 주변기기로 보고 건너뜁니다. 기기의 USB 모드를 "파일 전송"이나 "충전"으로 바꿔 봅니다. |
 | 연결 기록 보기 | `journalctl -t otter-cli` |
 | 잠시 끄기 | `sudo ln -s /dev/null /etc/udev/rules.d/70-otter-cli.rules && sudo udevadm control --reload` |
@@ -83,13 +115,22 @@ cargo test --workspace
 tests/virtual-tablet/run.sh dist/otter-cli_0.1.0_arm64.deb   # Docker 필요
 ```
 
-마지막 명령은 커널의 USB/IP로 만든 가상 태블릿을 systemd 컨테이너에 꽂아 udev, AOA 전환, 로그인, 케이블 분리, 패키지 업그레이드와 제거, `rescue.target`까지 확인합니다. 실행하는 컴퓨터와 같은 아키텍처의 패키지를 넘겨야 합니다. 특권 컨테이너가 커널을 공유하므로 운영 서버가 아닌 개발용 컴퓨터에서 실행하세요.
+안드로이드 앱의 단위 테스트입니다. `-PhostJniDir`를 주면 개발 컴퓨터용으로 빌드한 Rust 라이브러리를 JVM에서 실제로 불러 JNI 경계까지 확인하고, 빼면 그 테스트만 건너뜁니다.
+
+```sh
+cargo build -p otter-client-jni
+cd android && ./gradlew :app:testDebugUnitTest -PhostJniDir=../target/debug
+```
+
+`tests/virtual-tablet/run.sh`는 커널의 USB/IP로 만든 가상 태블릿을 systemd 컨테이너에 꽂아 udev, AOA 전환, 로그인, 케이블 분리, 패키지 업그레이드와 제거, `rescue.target`까지 확인합니다. 실행하는 컴퓨터와 같은 아키텍처의 패키지를 넘겨야 합니다. 특권 컨테이너가 커널을 공유하므로 운영 서버가 아닌 개발용 컴퓨터에서 실행하세요.
 
 | 경로 | 내용 |
 | --- | --- |
 | `crates/otter-proto` | 와이어 프로토콜 |
 | `crates/otter-server` | 서버 바이너리 `otter-cli` |
-| `crates/otter-client-core` | 태블릿 앱이 쓸 세션·터미널·키 입력 코어 |
+| `crates/otter-client-core` | 태블릿 앱이 쓰는 세션·터미널·키 입력 코어 |
+| `crates/otter-client-jni` | 코어를 안드로이드에 잇는 JNI 계층 |
+| `android/` | 안드로이드 앱과 네이티브 빌드 스크립트 |
 | `packaging/` | udev 규칙, systemd 유닛, `.deb` |
 
 설계 배경은 [docs/DESIGN.md](docs/DESIGN.md), 바이트 규격은 [docs/PROTOCOL.md](docs/PROTOCOL.md)에 있습니다.

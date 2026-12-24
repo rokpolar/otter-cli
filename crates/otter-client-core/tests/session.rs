@@ -153,6 +153,16 @@ fn pending_input_is_bounded_while_the_writer_is_stuck() {
     );
 }
 
+/// 줄바꿈을 합치면 상한 안에 들어오더라도, 인코딩하기 전의 원문이 크면 거절한다.
+#[test]
+fn oversized_input_is_refused_before_encoding() {
+    let (_manual, session) = Manual::greeted(|| {});
+    let clipboard = "\r\n".repeat(600 * 1024);
+    assert_eq!(session.paste(&clipboard), Err(SendError::TooLarge));
+    assert_eq!(session.send_text(&clipboard), Err(SendError::TooLarge));
+    assert_eq!(session.paste(&clipboard[..1024 * 1024]), Ok(()));
+}
+
 #[test]
 fn many_tiny_inputs_are_bounded_too() {
     let (_manual, session) = Manual::greeted(|| {});

@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+# build-native.sh가 만든다.
+/app/src/main/jniLibs/
