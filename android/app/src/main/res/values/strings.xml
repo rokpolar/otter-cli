@@ -44,7 +44,7 @@
     <string name="ended_disconnected">연결이 끊어졌습니다. (%s)</string>
     <string name="ended_protocol_error">서버의 응답을 해석하지 못했습니다. (%s)</string>
     <string name="ended_ready_timeout">서버가 응답하지 않습니다. 서버에 otter-cli가 설치되어 있는지 확인하세요.</string>
-    <string name="ended_timeout">서버가 응답을 멈춰 연결을 끊었습니다.</string>
+    <string name="ended_timeout">서버와 응답이 끊겨 연결을 끝냈습니다. 앱을 오래 뒤에 두어도 끊어집니다.</string>
     <string name="ended_open_failed">연결하지 못했습니다. (%s)</string>
     <string name="ended_permission_denied">USB 사용을 허용해야 연결할 수 있습니다.</string>
     <string name="replug">다시 연결하려면 케이블을 뽑았다가 꽂아주세요.</string>

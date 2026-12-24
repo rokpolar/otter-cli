@@ -82,8 +82,10 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
         accessories.onIntent(intent)
     }
 
-    override fun onStart() {
-        super.onStart()
+    override fun onResume() {
+        super.onResume()
+        // 시스템의 "앱을 열까요?" 창은 이 화면을 가리기만 한다. 그 창을 취소한 뒤에도 연결할 수 있도록
+        // onStart가 아니라 여기서 확인한다. 꽂을 때마다 한 번만 처리하므로 되풀이해 묻지 않는다.
         accessories.checkAttached()
     }
 

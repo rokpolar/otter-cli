@@ -43,8 +43,12 @@ class ImeComposer(private val output: Output) {
     /** 조합 중인 글자 가운데 이미 보낸 앞부분. 항상 ASCII다. */
     private var sent = ""
 
+    /** 마지막으로 확정해 보낸 글자. 그 뒤에 다른 입력이 없을 때만 남아 있다. */
+    private var committed = ""
+
     fun setComposing(text: String) {
         if (output.hasModifiers && text.isNotEmpty()) return sendChord(text)
+        if (text.isNotEmpty()) committed = ""
         val split = text.indexOfFirst { it !in ' '..'~' }.let { if (it < 0) text.length else it }
         replaceSent(text.take(split))
         pending = text.drop(split)
@@ -62,7 +66,7 @@ class ImeComposer(private val output: Output) {
             '\n' !in line && (line == text || line == sent + pending) -> {
                 replaceSent(line)
                 clear()
-                if (line != text) output.enter()
+                if (line != text) output.enter() else committed = text
             }
             // 키보드의 클립보드 버튼은 붙여넣기도 확정으로 보낸다.
             else -> {
@@ -71,6 +75,24 @@ class ImeComposer(private val output: Output) {
                 output.paste(text)
             }
         }
+    }
+
+    /**
+     * 확정한 글자의 마지막 [length]자를 [text]로 고친다. 터미널에서는 커서 바로 앞만 고칠 수 있으므로 방금 확정한
+     * 것이 아니면 하지 않고 `false`를 돌려준다.
+     */
+    fun replace(length: Int, text: String): Boolean {
+        val old = committed
+        if (old.isEmpty() || old.length != length) return false
+        committed = ""
+        if (old == " " && text == ". ") {
+            // 스페이스를 두 번 치면 마침표로 바꾸는 기능이다. 터미널에서는 친 그대로 공백 두 개여야 한다.
+            output.text(" ")
+        } else {
+            output.backspace(old.codePointCount(0, old.length))
+            output.text(text)
+        }
+        return true
     }
 
     /** 조합 중인 글자를 그대로 확정한다. */
@@ -82,6 +104,7 @@ class ImeComposer(private val output: Output) {
 
     /** 다른 키를 보내기 전에 부른다. 조합하던 글자가 먼저 나가야 순서가 맞는다. */
     fun flush() {
+        committed = ""
         if (sent.isEmpty() && pending.isEmpty()) return
         finish()
         output.resetKeyboard()
@@ -90,6 +113,7 @@ class ImeComposer(private val output: Output) {
     fun deleteSurrounding(before: Int, after: Int) {
         // 이미 보낸 글자가 지워지므로 더는 고칠 수 없다.
         sent = ""
+        committed = ""
         if (before > 0) output.backspace(before)
         if (after > 0) output.delete(after)
     }
@@ -117,5 +141,6 @@ class ImeComposer(private val output: Output) {
     private fun clear() {
         sent = ""
         pending = ""
+        committed = ""
     }
 }

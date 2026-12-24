@@ -12,6 +12,16 @@ data class KeyStroke(val key: Int, val modifiers: Int)
 object KeyMap {
     private const val CHORD_META = KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK
 
+    /** 리눅스 `KEY_ESC`. */
+    private const val SCAN_ESC = 1
+
+    /**
+     * 레노버 태블릿은 물리 키보드의 `ESC`를 뒤로 가기로 바꿔 보낸다. 스캔 코드는 그대로라서 진짜 뒤로 가기와
+     * 구분할 수 있다.
+     */
+    fun isRemappedEscape(keyCode: Int, scanCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_BACK && scanCode == SCAN_ESC
+
     /**
      * 터미널이 처리할 키가 아니면 `null`. [charFor]는 메타 상태를 받아 그 키의 문자를 돌려준다
      * ([KeyEvent.getUnicodeChar]).

@@ -4,7 +4,9 @@ import android.view.KeyEvent
 import com.rokpolar.otter.cli.Keys
 import com.rokpolar.otter.cli.Mods
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyMapTest {
@@ -22,6 +24,15 @@ class KeyMapTest {
     }
 
     private fun special(keyCode: Int, meta: Int = 0) = KeyMap.stroke(keyCode, meta) { 0 }
+
+    @Test
+    fun escapeRemappedToBackIsRecognizedByItsScanCode() {
+        assertTrue(KeyMap.isRemappedEscape(KeyEvent.KEYCODE_BACK, 1))
+        // 제스처와 화면 버튼은 0, 키보드의 뒤로 가기 키(KEY_BACK)는 158이다.
+        assertFalse(KeyMap.isRemappedEscape(KeyEvent.KEYCODE_BACK, 0))
+        assertFalse(KeyMap.isRemappedEscape(KeyEvent.KEYCODE_BACK, 158))
+        assertFalse(KeyMap.isRemappedEscape(KeyEvent.KEYCODE_A, 1))
+    }
 
     @Test
     fun specialKeys() {

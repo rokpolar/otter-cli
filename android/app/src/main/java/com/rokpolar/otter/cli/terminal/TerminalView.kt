@@ -191,6 +191,11 @@ class TerminalView(context: Context, attributes: AttributeSet?) : View(context, 
      * 물리 키보드의 Ctrl·Alt 조합은 IME보다 먼저 받는다. 한글 자판의 IME는 `Ctrl+C`를 삼키기도 한다.
      */
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        // 뒤로 가기로 바뀐 ESC는 IME가 키보드를 닫는 데 쓰기 전에 가로챈다.
+        if (KeyMap.isRemappedEscape(keyCode, event.scanCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN) onKeyDown(KeyEvent.KEYCODE_ESCAPE, event)
+            return true
+        }
         val isChord = event.isCtrlPressed || event.isAltPressed
         if (!isChord || event.action != KeyEvent.ACTION_DOWN) return false
         return onKeyDown(keyCode, event)

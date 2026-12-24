@@ -7,9 +7,14 @@
         android:name="android.hardware.usb.accessory"
         android:required="false" />
 
+    <!--
+      enableOnBackInvokedCallback: 켜져 있으면(targetSdk 36의 기본값) KEYCODE_BACK이 뷰에 오지 않아,
+      뒤로 가기로 바뀌어 온 물리 키보드의 ESC를 구분할 수 없다(KeyMap.isRemappedEscape).
+    -->
     <application
         android:name=".OtterCliApp"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="false"

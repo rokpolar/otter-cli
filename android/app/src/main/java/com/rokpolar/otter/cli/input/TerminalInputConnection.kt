@@ -1,7 +1,10 @@
 package com.rokpolar.otter.cli.input
 
+import android.os.Build
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.TextAttribute
+import androidx.annotation.RequiresApi
 
 /**
  * 가상 키보드와의 연결.
@@ -39,6 +42,16 @@ class TerminalInputConnection(
 
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
         deleteSurroundingText(beforeLength, afterLength)
+
+    /** 안드로이드 14부터 Gboard는 이미 확정한 글자를 고칠 때 이 함수를 부른다. */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun replaceText(
+        start: Int,
+        end: Int,
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?,
+    ): Boolean = composer.replace(end - start, text.toString()).also { editable?.clear() }
 
     override fun setComposingRegion(start: Int, end: Int): Boolean = true
 

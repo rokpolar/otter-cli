@@ -1,6 +1,8 @@
 package com.rokpolar.otter.cli.input
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImeComposerTest {
@@ -165,5 +167,34 @@ class ImeComposerTest {
         expect("<BS*2>", "<DEL*1>")
         composer.deleteSurrounding(0, 0)
         expect()
+    }
+
+    /** Gboard는 스페이스를 두 번 치면 앞의 공백을 ". "로 바꾸려 한다. */
+    @Test
+    fun doubleSpaceStaysTwoSpaces() {
+        composer.commit("a")
+        composer.commit(" ")
+        assertTrue(composer.replace(1, ". "))
+        composer.commit(" ")
+        expect("a", " ", " ", " ")
+    }
+
+    @Test
+    fun onlyTheTextJustCommittedCanBeReplaced() {
+        composer.commit("teh")
+        assertTrue(composer.replace(3, "the"))
+        expect("teh", "<BS*3>", "the")
+
+        composer.commit("teh")
+        assertFalse(composer.replace(2, "he"))
+        composer.flush()
+        assertFalse(composer.replace(3, "the"))
+        composer.commit(" ")
+        composer.deleteSurrounding(1, 0)
+        assertFalse(composer.replace(1, ". "))
+        composer.commit(" ")
+        composer.setComposing("한")
+        assertFalse(composer.replace(1, ". "))
+        expect("teh", " ", "<BS*1>", " ", pending = "한")
     }
 }

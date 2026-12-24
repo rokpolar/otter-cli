@@ -2,6 +2,8 @@ package com.rokpolar.otter.cli.terminal
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import com.rokpolar.otter.cli.Attr
 import com.rokpolar.otter.cli.Screen
@@ -28,6 +30,9 @@ class TerminalRenderer {
     private var baseline = 0f
     private var stroke = 1f
 
+    /** 글꼴이 그리는 `█`의 범위. 선 문자를 칸에 맞춰 늘리는 기준이다. */
+    private val block = RectF()
+
     var cellWidth = 0f
         private set
 
@@ -51,6 +56,9 @@ class TerminalRenderer {
         baseline = -metrics.ascent
         stroke = (pixels / 14).coerceAtLeast(1f)
         outline.strokeWidth = stroke
+        val path = Path()
+        text.getTextPath("█", 0, 1, 0f, 0f, path)
+        path.computeBounds(block, true)
     }
 
     /** [composing]은 아직 보내지 않은 조합 중인 글자로, 커서 위치에 겹쳐 그린다. */
@@ -92,6 +100,12 @@ class TerminalRenderer {
                 continue
             }
             applyStyle(screen, cell)
+            if (screen.codePoints[cell] in BOX_DRAWING && !block.isEmpty) {
+                drawBox(canvas, screen.text(cell), row, col)
+                if (isUnderlined) drawUnderline(canvas, row, col, 1)
+                col++
+                continue
+            }
             if (!isPlain(screen, cell)) {
                 val span = if (screen.has(cell, Attr.WIDE)) 2 else 1
                 drawGlyph(canvas, screen.text(cell), row, col, span)
@@ -121,6 +135,19 @@ class TerminalRenderer {
         val x = col * cellWidth + ((room - width) / 2).coerceAtLeast(0f)
         canvas.drawText(glyph, x, row * cellHeight + baseline, text)
         text.textScaleX = 1f
+    }
+
+    /**
+     * 선과 블록 문자를 칸에 꽉 차게 그린다. 대체 글꼴의 높이는 칸보다 낮기도 해서, 그대로 그리면 표의 세로선이
+     * 줄마다 끊어진다.
+     */
+    private fun drawBox(canvas: Canvas, glyph: String, row: Int, col: Int) {
+        canvas.save()
+        canvas.translate(left(col), row * cellHeight)
+        canvas.scale((left(col + 1) - left(col)) / block.width(), cellHeight / block.height())
+        text.textSkewX = 0f
+        canvas.drawText(glyph, -block.left, -block.top, text)
+        canvas.restore()
     }
 
     private fun drawUnderline(canvas: Canvas, row: Int, col: Int, span: Int) {
@@ -206,6 +233,8 @@ class TerminalRenderer {
             screen.bg[a] == screen.bg[b]
 
     private companion object {
+        /** 유니코드의 선 문자(U+2500)와 블록 요소(U+259F까지). */
+        val BOX_DRAWING = 0x2500..0x259F
         const val SAMPLE = "iIlW0.@_"
         const val ITALIC_SKEW = -0.2f
         const val COMPOSING_BACKGROUND = 0xFF2B4A4D.toInt()
