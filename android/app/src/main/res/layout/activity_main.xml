@@ -182,6 +182,15 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="36dp"
                     android:text="@string/tcp_open" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/licenses"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/licenses"
+                    android:textColor="@color/ink_muted" />
             </LinearLayout>
         </ScrollView>
     </FrameLayout>

@@ -6,6 +6,9 @@
     <string name="waiting_hint">서버에 otter-cli가 설치되어 있으면 로그인 화면이 바로 뜹니다.</string>
     <string name="tcp_open">TCP로 접속 (개발용)</string>
 
+    <string name="licenses">오픈소스 라이선스</string>
+    <string name="close">닫기</string>
+
     <string name="status_waiting">연결 대기 중</string>
     <string name="status_connecting">연결 중…</string>
     <string name="connecting_hint">서버의 응답을 기다리고 있습니다.</string>

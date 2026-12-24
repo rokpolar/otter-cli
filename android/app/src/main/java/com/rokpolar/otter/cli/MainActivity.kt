@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
         views.paste.setOnClickListener { pasteClipboard() }
         views.keyboard.setOnClickListener { toggleKeyboard() }
         views.disconnect.setOnClickListener { confirmDisconnect() }
+        views.licenses.setOnClickListener { showLicenses() }
         onBackPressedDispatcher.addCallback(this, confirmBack)
 
         controller.listener = this
@@ -233,6 +234,18 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
                 .setMessage(R.string.disconnect_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.disconnect) { _, _ -> controller.disconnect() }
+                .create()
+        )
+    }
+
+    /** packaging/licenses/generate.py가 만든 파일을 보여 준다. */
+    private fun showLicenses() {
+        val text = resources.openRawResource(R.raw.licenses).bufferedReader().use { it.readText() }
+        show(
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.licenses)
+                .setMessage(text)
+                .setPositiveButton(R.string.close, null)
                 .create()
         )
     }

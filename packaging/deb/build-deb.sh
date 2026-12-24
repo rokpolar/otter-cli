@@ -54,6 +54,7 @@ build() {
     install -m 644 "$root/packaging/udev/70-otter-cli.rules" "$stage/usr/lib/udev/rules.d/"
     install -m 644 "$root/packaging/systemd/otter-cli@.service" "$stage/usr/lib/systemd/system/"
     install -m 644 "$root/README.md" "$stage/usr/share/doc/otter-cli/"
+    install -m 644 "$root/packaging/licenses/server.txt" "$stage/usr/share/doc/otter-cli/copyright"
     install -m 755 "$root"/packaging/deb/{postinst,prerm,postrm} "$stage/DEBIAN/"
 
     local size

@@ -11,9 +11,10 @@
 
 ## 서버에 설치
 
+[릴리스](https://github.com/rokpolar/otter-cli/releases/latest)에서 서버에 맞는 `.deb`(x86_64는 `amd64`, ARM은 `arm64`)를 받아 설치합니다.
+
 ```sh
-packaging/deb/build-deb.sh            # dist/에 amd64, arm64 패키지 생성
-sudo apt install ./dist/otter-cli_0.1.0_amd64.deb
+sudo apt install ./otter-cli_0.1.0_amd64.deb
 otter-cli status
 ```
 
@@ -26,15 +27,20 @@ consoles:      none (dormant)
 
 제거는 SSH처럼 다른 경로로 접속해서 하세요(`sudo apt remove otter-cli`). 제거하면 열려 있는 태블릿 콘솔이 끊깁니다. 업그레이드는 콘솔을 끊지 않으며 다음에 꽂을 때부터 새 버전을 씁니다.
 
-패키지를 만들려면 Rust와 `dpkg-deb`가 필요합니다(macOS: `brew install dpkg`). musl 타깃이 없으면 추가합니다.
+패키지를 직접 만들려면 Rust와 `dpkg-deb`가 필요합니다(macOS: `brew install dpkg`).
 
 ```sh
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+packaging/deb/build-deb.sh            # dist/에 amd64, arm64 패키지 생성
 ```
 
 ## 태블릿에 앱 설치
 
-안드로이드 10(API 29) 이상이 필요합니다. 기존 Otter 앱과 함께 설치할 수 있고 서로의 연결을 가로채지 않습니다.
+안드로이드 10(API 29) 이상이 필요합니다. 기존 Otter 앱과 함께 설치할 수 있고 서로의 연결을 가로채지 않습니다. [릴리스](https://github.com/rokpolar/otter-cli/releases/latest)의 APK를 태블릿에서 열어 설치하고, 출처를 알 수 없는 앱을 설치할지 물으면 허용합니다.
+
+설치한 뒤 케이블을 꽂으면 안드로이드가 앱을 열지 묻습니다. "항상 열기"를 선택하면 다음부터는 바로 로그인 화면이 뜹니다.
+
+직접 빌드하려면 다음과 같이 합니다.
 
 ```sh
 android/build-native.sh                       # Rust 코어를 ABI 3종의 .so로 빌드
@@ -43,8 +49,6 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 릴리스 APK를 서명해 빌드하려면 `android/keystore.properties`(git 무시 대상)에 `storeFile`, `storePassword`, `keyAlias`, `keyPassword`를 적거나 같은 값의 환경 변수(`OTTER_KEYSTORE_FILE`, `OTTER_KEYSTORE_PASSWORD`, `OTTER_KEY_ALIAS`, `OTTER_KEY_PASSWORD`)를 넘긴 뒤 `./gradlew :app:assembleRelease`를 실행합니다. 결과는 `android/app/build/outputs/apk/release/app-release.apk`에 생성됩니다.
-
-설치한 뒤 케이블을 꽂으면 안드로이드가 앱을 열지 묻습니다. "항상 열기"를 선택하면 다음부터는 바로 로그인 화면이 뜹니다.
 
 처음 빌드한다면 도구를 준비합니다.
 
@@ -137,10 +141,10 @@ cd android && ./gradlew :app:testDebugUnitTest -PhostJniDir=../target/debug
 | `crates/otter-client-core` | 태블릿 앱이 쓰는 세션·터미널·키 입력 코어 |
 | `crates/otter-client-jni` | 코어를 안드로이드에 잇는 JNI 계층 |
 | `android/` | 안드로이드 앱과 네이티브 빌드 스크립트 |
-| `packaging/` | udev 규칙, systemd 유닛, `.deb` |
+| `packaging/` | udev 규칙, systemd 유닛, `.deb`, 라이선스 고지 |
 
 설계 배경은 [docs/DESIGN.md](docs/DESIGN.md), 바이트 규격은 [docs/PROTOCOL.md](docs/PROTOCOL.md)에 있습니다.
 
 ## 라이선스
 
-[MIT](LICENSE)
+[MIT](LICENSE). 배포 파일에 든 라이브러리의 고지는 앱 첫 화면의 `오픈소스 라이선스`와 서버의 `/usr/share/doc/otter-cli/copyright`에 있습니다. 의존성이나 Rust 버전을 바꾸면 `packaging/licenses/generate.py`로 다시 만듭니다.
