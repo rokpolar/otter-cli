@@ -24,6 +24,8 @@ use otter_proto::{DATA_CHUNK_LEN, Queue, TermSize, deadline_after};
 const DRAIN_LIMIT: Duration = Duration::from_millis(500);
 /// 이만큼 새 출력이 없으면 다 거둔 것으로 본다.
 const DRAIN_IDLE_MS: u8 = 20;
+/// 터미널을 닫은 뒤 셸이 스스로 정리하기를 기다리는 시간.
+const HANGUP_GRACE: Duration = Duration::from_millis(500);
 /// 종료 신호를 보낸 뒤 다음 단계로 넘어가기 전에 기다리는 시간.
 pub(crate) const KILL_GRACE: Duration = Duration::from_secs(2);
 /// `SIGKILL` 뒤 커널이 프로세스를 거둘 때까지 기다리는 시간.
@@ -204,10 +206,15 @@ impl Pty {
     }
 
     /// 연결이 끊겼을 때 자식과 그 프로세스 그룹을 정리한다.
+    ///
+    /// 터미널이 닫힐 때 커널이 보내는 `SIGHUP` 하나로 끝나기를 먼저 기다린다. 신호를 곧바로 더 보내면
+    /// `/bin/login`이 셸에 또 전달하고, bash는 `SIGHUP`이 겹치면 배경 작업에 전달하지 못한 채
+    /// 끝나기도 한다.
     pub fn terminate(self, grace: Duration) {
-        let group = ProcessGroup::id(&self.child);
-        signal_group(group, Signal::SIGHUP);
-        self.stop(DRAIN_LIMIT).end(grace);
+        let mut group = self.stop(DRAIN_LIMIT);
+        if !group.gone_within(HANGUP_GRACE) {
+            group.end(grace);
+        }
     }
 
     /// 입출력 스레드를 멈추고 터미널을 닫는다. master가 모두 닫히면 커널이 세션 리더와 전경
@@ -561,6 +568,32 @@ mod tests {
         // 커널도 터미널이 닫힐 때 SIGHUP을 보내므로 두 번 이상 받을 수 있다.
         assert!(received.starts_with("HUP\n"), "{received:?}");
         assert!(!received.contains("TERM"), "{received:?}");
+    }
+
+    /// 터미널이 닫힌 것만으로 끝나는 중이면 신호를 더 보내지 않는다.
+    ///
+    /// 셸이 전경 작업을 별도 그룹에서 실행하는 동안, 셸의 그룹에 있는 감시 프로세스는 커널의
+    /// `SIGHUP`을 받지 않고 `killpg`로 보낸 신호만 받는다. 셸이 사라진 뒤 스스로 끝난다.
+    #[test]
+    fn terminate_does_not_repeat_the_hangup() {
+        let file = std::env::temp_dir().join(format!("otter-cli-extra-{}", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let mut running = start(&argv(&[
+            "/bin/sh",
+            "-c",
+            "(trap 'echo EXTRA >>\"$1\"; exit' HUP TERM; echo watcher; \
+              while kill -0 $$ 2>/dev/null; do sleep 0.02; done; sleep 0.1) & \
+             set -m; /bin/sh -c 'echo job=$$.; exec sleep 1000'",
+            "sh",
+            file.to_str().unwrap(),
+        ]));
+        running.wait_for(|text| text.contains("watcher").then_some(()));
+        let job = running.pid("job");
+        running.pty.terminate(LIMIT);
+        assert_gone(job);
+        let extra = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(extra, "");
     }
 
     #[test]
