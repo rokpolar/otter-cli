@@ -140,3 +140,7 @@ cd android && ./gradlew :app:testDebugUnitTest -PhostJniDir=../target/debug
 | `packaging/` | udev 규칙, systemd 유닛, `.deb` |
 
 설계 배경은 [docs/DESIGN.md](docs/DESIGN.md), 바이트 규격은 [docs/PROTOCOL.md](docs/PROTOCOL.md)에 있습니다.
+
+## 라이선스
+
+[MIT](LICENSE)
