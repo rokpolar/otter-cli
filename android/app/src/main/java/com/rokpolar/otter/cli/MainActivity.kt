@@ -1,13 +1,16 @@
 package com.rokpolar.otter.cli
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
@@ -28,9 +31,16 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
     private lateinit var views: ActivityMainBinding
     private lateinit var controller: ConsoleController
     private lateinit var accessories: AccessoryLink
+    private lateinit var keeper: SessionKeeper
     private val preferences by lazy { getSharedPreferences("console", MODE_PRIVATE) }
     private val latch: ModifierLatch = ModifierLatch { showLatch() }
     private var dialog: AlertDialog? = null
+
+    /** 거절해도 연결은 유지된다. 열려 있는 셸이 알림에 보이지 않을 뿐이다. */
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            keeper.refreshService()
+        }
 
     private val confirmBack =
         object : OnBackPressedCallback(false) {
@@ -42,6 +52,7 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
         val app = application as OtterCliApp
         controller = app.controller
         accessories = app.accessories
+        keeper = app.keeper
         views = ActivityMainBinding.inflate(layoutInflater)
         setContentView(views.root)
         keepClearOfSystemBarsAndKeyboard()
@@ -80,6 +91,16 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         accessories.onIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        keeper.onActivityShown()
+    }
+
+    override fun onStop() {
+        keeper.onActivityHidden()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -136,6 +157,7 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
                 latch.reset()
                 views.terminal.requestFocus()
                 setKeyboardVisible(true)
+                askForNotificationsOnce()
             }
             ConsoleState.Connecting -> {
                 showStatus(getString(R.string.status_connecting), R.color.kelp)
@@ -163,6 +185,13 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
         views.terminal.screen = screen
     }
 
+    private fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (preferences.getBoolean(ASKED_NOTIFICATIONS, false)) return
+        preferences.edit { putBoolean(ASKED_NOTIFICATIONS, true) }
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun showStatus(text: String, dotColor: Int) {
         views.statusText.text = text
         views.statusDot.backgroundTintList = ColorStateList.valueOf(getColor(dotColor))
@@ -173,6 +202,7 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
             when (val reason = ended.reason) {
                 is Ended.Reason.Closed -> describe(reason)
                 is Ended.Reason.OpenFailed -> getString(R.string.ended_open_failed, reason.message)
+                Ended.Reason.LeftInBackground -> getString(R.string.ended_in_background)
                 Ended.Reason.PermissionDenied -> getString(R.string.ended_permission_denied)
             }
         return if (ended.isAccessory) "$message\n${getString(R.string.replug)}" else message
@@ -311,6 +341,7 @@ class MainActivity : AppCompatActivity(), ConsoleController.Listener, TerminalVi
 
     private companion object {
         const val FONT_SIZE = "font_size"
+        const val ASKED_NOTIFICATIONS = "asked_notifications"
         const val TCP_ADDRESS = "tcp_address"
     }
 }

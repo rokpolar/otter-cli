@@ -29,6 +29,10 @@
     <string name="disconnect_title">연결을 끝낼까요?</string>
     <string name="disconnect_message">서버의 셸도 함께 끝납니다.</string>
 
+    <string name="keep_channel">연결 유지</string>
+    <string name="keep_title">%s에 연결되어 있습니다</string>
+    <string name="keep_text">다른 앱을 쓰면 15분 뒤에 연결을 끝냅니다.</string>
+
     <string name="paste_title">%d줄을 붙여넣을까요?</string>
     <string name="paste_message">줄바꿈마다 명령이 실행될 수 있습니다.</string>
     <string name="paste_empty">클립보드에 텍스트가 없습니다.</string>
@@ -44,7 +48,8 @@
     <string name="ended_disconnected">연결이 끊어졌습니다. (%s)</string>
     <string name="ended_protocol_error">서버의 응답을 해석하지 못했습니다. (%s)</string>
     <string name="ended_ready_timeout">서버가 응답하지 않습니다. 서버에 otter-cli가 설치되어 있는지 확인하세요.</string>
-    <string name="ended_timeout">서버와 응답이 끊겨 연결을 끝냈습니다. 앱을 오래 뒤에 두어도 끊어집니다.</string>
+    <string name="ended_timeout">서버와 응답이 끊겨 연결을 끝냈습니다.</string>
+    <string name="ended_in_background">앱 화면을 벗어난 지 15분이 지나 연결을 끝냈습니다.</string>
     <string name="ended_open_failed">연결하지 못했습니다. (%s)</string>
     <string name="ended_permission_denied">USB 사용을 허용해야 연결할 수 있습니다.</string>
     <string name="replug">다시 연결하려면 케이블을 뽑았다가 꽂아주세요.</string>

@@ -3,6 +3,10 @@
 
     <!-- 개발용 TCP 접속에만 쓴다. USB 연결에는 권한이 필요 없다. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 다른 앱을 쓰는 동안 연결을 유지한다(ConsoleService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature
         android:name="android.hardware.usb.accessory"
         android:required="false" />
@@ -36,5 +40,9 @@
                 android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
                 android:resource="@xml/accessory_filter" />
         </activity>
+        <service
+            android:name=".ConsoleService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>

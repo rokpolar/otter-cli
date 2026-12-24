@@ -24,6 +24,9 @@ data class Ended(val reason: Reason, val isAccessory: Boolean) {
         data class OpenFailed(val message: String) : Reason
 
         data object PermissionDenied : Reason
+
+        /** 다른 앱을 쓰는 동안 [SessionKeeper]의 한도를 넘겼다. */
+        data object LeftInBackground : Reason
     }
 }
 
@@ -52,11 +55,15 @@ class ConsoleController(private val native: SessionApi, private val main: Execut
             screen?.let { value?.onScreenChanged(it) }
         }
 
+    /** 화면이 없을 때도 상태와 액세서리 연결인지를 받는다. */
+    var observer: (state: ConsoleState, isAccessory: Boolean) -> Unit = { _, _ -> }
+
     var state: ConsoleState = ConsoleState.Waiting()
         private set(value) {
             if (field == value) return
             field = value
             if (value !is ConsoleState.Ready) screen = null
+            observer(value, target?.isAccessory == true)
             listener?.onStateChanged(value)
         }
 
@@ -84,9 +91,13 @@ class ConsoleController(private val native: SessionApi, private val main: Execut
     }
 
     /** 사용자가 연결을 끝냄. 대기 중인 연결도 취소한다. */
-    fun disconnect() {
+    fun disconnect() = disconnect(Ended.Reason.Closed(CloseCause.LOCAL, 0, ""))
+
+    /** 다른 앱을 너무 오래 써서 연결을 끝냄. */
+    fun endInBackground() = disconnect(Ended.Reason.LeftInBackground)
+
+    private fun disconnect(reason: Ended.Reason) {
         pending = null
-        val reason = Ended.Reason.Closed(CloseCause.LOCAL, 0, "")
         end(Ended(reason, target?.isAccessory == true))
     }
 

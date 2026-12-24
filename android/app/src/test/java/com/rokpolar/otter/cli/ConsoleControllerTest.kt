@@ -233,6 +233,24 @@ class ConsoleControllerTest {
         assertEquals(expected, controller.state)
     }
 
+    /** 앱이 뒤에 있어 화면이 없어도 상태는 전해지고, 한도를 넘긴 연결은 이유와 함께 끝난다. */
+    @Test
+    fun backgroundLimitEndsTheSessionWithItsOwnReason() {
+        val observed = mutableListOf<Pair<ConsoleState, Boolean>>()
+        controller.listener = null
+        controller.observer = { state, isAccessory -> observed += state to isAccessory }
+        connect(accessory, 1)
+        controller.endInBackground()
+        val ended = ConsoleState.Waiting(Ended(Ended.Reason.LeftInBackground, true))
+        assertEquals(
+            listOf(ConsoleState.Connecting to true, ready(1) to true, ended to true),
+            observed,
+        )
+        api.release(1)
+        expectDestroyed(1)
+        assertEquals(ended, controller.state)
+    }
+
     @Test
     fun openFailureIsExplained() {
         controller.connect(Target(isAccessory = false) { throw IOException("refused") })
