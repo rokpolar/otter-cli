@@ -3,5 +3,8 @@
 .idea/
 build/
 local.properties
+keystore.properties
+*.jks
+*.keystore
 # build-native.sh가 만든다.
 /app/src/main/jniLibs/

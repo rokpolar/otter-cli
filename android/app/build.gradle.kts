@@ -1,6 +1,32 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+val keystoreProperties =
+    Properties().apply {
+        val file = rootProject.file("keystore.properties")
+        if (file.isFile) file.inputStream().use(::load)
+    }
+
+fun signingValue(property: String, env: String): String? =
+    (keystoreProperties.getProperty(property) ?: System.getenv(env))
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+val releaseStoreFile = signingValue("storeFile", "OTTER_KEYSTORE_FILE")
+val releaseStorePassword = signingValue("storePassword", "OTTER_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingValue("keyAlias", "OTTER_KEY_ALIAS")
+val releaseKeyPassword = signingValue("keyPassword", "OTTER_KEY_PASSWORD")
+val releaseSigningValues =
+    listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+
+if (releaseSigningValues.any { it != null } && releaseSigningValues.any { it == null }) {
+    throw GradleException(
+        "릴리스 서명 설정이 일부만 지정되었습니다. storeFile, storePassword, keyAlias, keyPassword를 모두 설정하세요."
+    )
 }
 
 android {
@@ -15,6 +41,29 @@ android {
         // 바꾸면 build-native.sh의 min_sdk도 바꾼다.
         minSdk = 29
         targetSdk = 36
+    }
+
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {

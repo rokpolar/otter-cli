@@ -42,6 +42,8 @@ cd android && ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+릴리스 APK를 서명해 빌드하려면 `android/keystore.properties`(git 무시 대상)에 `storeFile`, `storePassword`, `keyAlias`, `keyPassword`를 적거나 같은 값의 환경 변수(`OTTER_KEYSTORE_FILE`, `OTTER_KEYSTORE_PASSWORD`, `OTTER_KEY_ALIAS`, `OTTER_KEY_PASSWORD`)를 넘긴 뒤 `./gradlew :app:assembleRelease`를 실행합니다. 결과는 `android/app/build/outputs/apk/release/app-release.apk`에 생성됩니다.
+
 설치한 뒤 케이블을 꽂으면 안드로이드가 앱을 열지 묻습니다. "항상 열기"를 선택하면 다음부터는 바로 로그인 화면이 뜹니다.
 
 처음 빌드한다면 도구를 준비합니다.
