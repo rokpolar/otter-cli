@@ -76,7 +76,8 @@ export JAVA_HOME=<JDK 17 이상>                 # Android Studio에 든 JDK도 
 
 | 명령 | 역할 | 실행 주체 |
 | --- | --- | --- |
-| `otter-cli probe --bus 1 --dev 5` | 안드로이드 장치에 액세서리 모드 전환을 요청하고 끝냄 | udev |
+| `otter-cli probe --bus 1 --dev 5 --port 1-4` | 안드로이드 장치에 액세서리 모드 전환을 요청하고 끝냄. `--port`를 주면 직접 전환한 포트라는 표시를 남기며, 표시가 있어야 콘솔이 뜸 | udev |
+| `otter-cli clear-marker --port 1-4` | 그 포트 표시를 지움 | udev |
 | `otter-cli serve --device 001-005` | 전환된 태블릿에 로그인 화면을 띄움 (`--bus 1 --dev 5`도 가능) | systemd |
 | `otter-cli serve --tcp 127.0.0.1:27184` | USB 대신 TCP로 대기 | 개발자 |
 | `otter-cli status` | 설치된 파일 점검. 없거나, 비활성화되었거나, 권한이 잘못되었으면 종료 코드 1. 태블릿과의 연결은 확인하지 않음 | 관리자 |
@@ -107,7 +108,8 @@ TCP 모드는 암호화하지 않으므로 루프백 주소만 허용합니다. 
 
 | 증상 | 확인할 것 |
 | --- | --- |
-| 꽂아도 반응이 없음 | `lsusb`로 장치의 `bus`/`dev`를 찾아 `sudo otter-cli probe --bus <n> --dev <n>`을 실행하면 이유가 나옵니다. udev가 실행한 `probe`의 메시지는 저널에 기본으로 남지 않습니다. |
+| 꽂아도 반응이 없음 | `lsusb`로 장치의 `bus`/`dev`를 찾아 `sudo otter-cli probe --bus <n> --dev <n>`을 실행하면 이유가 나옵니다. `--port` 없이 전환된 태블릿에는 콘솔이 뜨지 않으므로 확인한 뒤 다시 꽂습니다. udev가 실행한 `probe`의 메시지는 저널에 기본으로 남지 않습니다. |
+| 다른 AOA 프로그램과 함께 쓸 때 | `otter-cli`는 직접 전환한 태블릿만 엽니다. 앞선 udev 규칙이 `OTTER_AOA_OWNER`를 다른 프로그램으로 정한 기기는 전환하지 않습니다. [설계 문서](docs/DESIGN.md#다른-aoa-프로그램과의-공존) 참고 |
 | 태블릿 제조사가 목록에 없음 | [`70-otter-cli.rules`](packaging/udev/70-otter-cli.rules)를 `/etc/udev/rules.d/`에 복사해 제조사 ID를 추가하고 `sudo udevadm control --reload` |
 | 연결이 끊긴 뒤 다시 뜨지 않음 | 케이블을 뽑았다가 다시 꽂습니다. 앱도 꽂을 때마다 한 번만 자동으로 연결합니다. |
 | 다른 앱을 쓰다 돌아오니 끊겨 있음 | 앱 화면을 벗어난 지 15분이 지나면 연결을 끝냅니다. 케이블을 다시 꽂습니다. 이어서 할 작업은 `tmux` 안에서 실행하세요. |

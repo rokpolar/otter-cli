@@ -3,23 +3,43 @@
 #   1. 안드로이드 제조사 장치가 나타나면 AOA(액세서리) 모드 전환을 시도한다.
 #   2. 전환된 장치(18d1:2d00/2d01)가 다시 나타나면 systemd가 콘솔을 시작한다.
 #
+# 액세서리 모드의 USB ID는 누가 전환했든 같으므로, 다른 AOA 프로그램(예: Otter 데스크톱)과
+# 함께 설치되었을 때 서로의 태블릿을 열지 않도록 두 가지로 구분한다.
+#
+#   - /run/otter-cli/switched/%k: probe가 전환 직전에 남기는 포트 표시. 표시가 있는 포트의
+#     액세서리만 연다. 재열거되어도 장치 번호와 달리 포트 이름(%k)은 그대로이다.
+#   - ENV{OTTER_AOA_OWNER}: 앞선 규칙(69-otter-aoa.rules)이 정한 주인. 다른 프로그램의
+#     몫이면 전환하지 않는다. 비어 있거나 "otter-cli"이면 평소대로 한다.
+#
 # 끄려면: ln -s /dev/null /etc/udev/rules.d/70-otter-cli.rules && udevadm control --reload
 
 SUBSYSTEM!="usb", GOTO="otter_cli_end"
 ENV{DEVTYPE}!="usb_device", GOTO="otter_cli_end"
+
+# 액세서리가 뽑힐 때만 표시를 지운다. 전환할 때는 원래 장치도 "remove"되는데, 그때 지우면
+# 방금 남긴 표시가 사라진다. "remove"에서는 ATTR을 읽을 수 없어 PRODUCT로 구분한다.
+ACTION=="remove", ENV{PRODUCT}=="18d1/2d00/*|18d1/2d01/*", TEST=="/run/otter-cli/switched/%k", RUN+="/usr/bin/otter-cli clear-marker --port %k"
 ACTION=="remove", GOTO="otter_cli_end"
 
-# 액세서리 모드. "add" 뒤에 오는 "bind"·"change" 이벤트에서도 태그를 유지해야 systemd가
-# 장치를 계속 연결된 것으로 본다. 인스턴스 이름은 커널이 만든 숫자뿐이다(예: 001-005).
-ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d00|2d01", TAG+="systemd", ENV{SYSTEMD_WANTS}+="otter-cli@%E{BUSNUM}-%E{DEVNUM}.service", GOTO="otter_cli_end"
+# 우리가 전환한 액세서리. "add" 뒤에 오는 "bind"·"change" 이벤트에서도 태그를 유지해야 systemd가
+# 장치를 계속 연결된 것으로 보므로, 표시는 뽑힐 때까지 남겨 둔다. 인스턴스 이름은 커널이 만든
+# 숫자뿐이다(예: 001-005).
+ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d00|2d01", TEST=="/run/otter-cli/switched/%k", TAG+="systemd", ENV{SYSTEMD_WANTS}+="otter-cli@%E{BUSNUM}-%E{DEVNUM}.service", GOTO="otter_cli_end"
 
-# 여기부터는 꽂는 순간에만, 허브가 아닌 장치에만 적용한다. 키보드·저장장치 같은
-# 주변기기는 probe가 디스크립터를 읽어 걸러 낸다.
-ACTION!="add", GOTO="otter_cli_end"
-ATTR{bDeviceClass}=="09", GOTO="otter_cli_end"
-
-# 액세서리 모드의 나머지 변형(오디오 전용 등)에는 콘솔 통로가 없다.
+# 표시가 없으면 다른 프로그램이 전환한 것이다. 나머지 변형(오디오 전용 등)에는 콘솔 통로가 없다.
 ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d0?", GOTO="otter_cli_end"
+
+# 여기부터는 꽂는 순간에만 적용한다.
+ACTION!="add", GOTO="otter_cli_end"
+
+# 전환되지 않은 장치가 새로 꽂혔으므로 이 포트에 남은 표시는 오래된 것이다. RUN은 적힌 순서대로
+# 실행되므로, 아래의 probe가 새 표시를 남기기 전에 지워진다.
+TEST=="/run/otter-cli/switched/%k", RUN+="/usr/bin/otter-cli clear-marker --port %k"
+
+ENV{OTTER_AOA_OWNER}=="?*", ENV{OTTER_AOA_OWNER}!="otter-cli", GOTO="otter_cli_end"
+
+# 허브는 제외한다. 키보드·저장장치 같은 주변기기는 probe가 디스크립터를 읽어 걸러 낸다.
+ATTR{bDeviceClass}=="09", GOTO="otter_cli_end"
 
 # Google, Samsung, Lenovo, Xiaomi, Huawei, Honor
 ATTR{idVendor}=="18d1|04e8|17ef|2717|12d1|339b", GOTO="otter_cli_probe"
@@ -30,6 +50,6 @@ ATTR{idVendor}=="0b05|1949|2a45|0e8d|1782", GOTO="otter_cli_probe"
 GOTO="otter_cli_end"
 
 LABEL="otter_cli_probe"
-RUN+="/usr/bin/otter-cli probe --bus %E{BUSNUM} --dev %E{DEVNUM}"
+RUN+="/usr/bin/otter-cli probe --bus %E{BUSNUM} --dev %E{DEVNUM} --port %k"
 
 LABEL="otter_cli_end"
