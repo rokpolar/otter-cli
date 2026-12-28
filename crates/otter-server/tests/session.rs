@@ -2,12 +2,14 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown as SocketShutdown, TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use otter_proto::{
-    CloseReason, Packet, ReadError, ReadyFlags, Transport, read_packet, write_packet,
+    CloseReason, MAX_PAYLOAD_LEN, Packet, ReadError, ReadyFlags, Transport, read_packet,
+    write_packet,
 };
 use otter_server::pty::CommandSpec;
 use otter_server::session::{self, SessionConfig, SessionEnd};
@@ -512,4 +514,87 @@ fn a_stuck_transport_does_not_delay_shutdown() {
     let end = run_stuck(&config("exec yes"), &shutdown);
     assert!(matches!(end, SessionEnd::Shutdown), "{end:?}");
     trigger.join().unwrap();
+}
+
+/// `HELLO` 뒤에 `RESIZE`를 쉬지 않고 쏟아 내는 전송로. 닫으면 끝난다.
+struct ResizeFlood {
+    pending: io::Cursor<Vec<u8>>,
+    frames: Vec<u8>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Read for ResizeFlood {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.closed.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
+        if self.pending.position() == self.pending.get_ref().len() as u64 {
+            self.pending = io::Cursor::new(self.frames.clone());
+        }
+        self.pending.read(buf)
+    }
+}
+
+/// 이벤트가 끊임없이 와도 시간 제한은 지켜져야 한다. `PONG`이 오지 않으므로 로그아웃 뒤의 화면 확인이
+/// 시간을 넘기고, 이어지는 종료 통보도 상대가 닫지 않아 제한 시간까지 기다린다.
+#[test]
+fn a_flood_of_events_cannot_postpone_deadlines() {
+    let mut config = config("exit");
+    config.respawn = true;
+    config.ping_interval = Duration::from_millis(200);
+    config.ping_timeout = Duration::from_millis(500);
+    let frames = (1..=200)
+        .flat_map(|cols| Packet::Resize { cols, rows: 24 }.encode().unwrap())
+        .collect();
+    let closed = Arc::new(AtomicBool::new(false));
+    let transport = Transport::new(
+        ResizeFlood {
+            pending: io::Cursor::new(hello().encode().unwrap()),
+            frames,
+            closed: closed.clone(),
+        },
+        io::sink(),
+        move || closed.store(true, Ordering::Relaxed),
+    );
+    let (ended_tx, ended) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = ended_tx.send(session::run(transport, &config, &Shutdown::default()));
+    });
+    let end = ended
+        .recv_timeout(Duration::from_secs(10))
+        .expect("session outlived its deadlines");
+    assert!(matches!(end, SessionEnd::PingTimeout), "{end:?}");
+}
+
+/// 프레임 중간에서 끊긴 연결은 프로토콜 오류가 아니라 분리로 다루고, 셸을 남기지 않는다.
+#[test]
+fn a_frame_cut_by_unplugging_is_a_disconnect() {
+    let frame = Packet::Data(vec![b'x'; 100]).encode().unwrap();
+    for cut in [1, 4, 5, 50] {
+        let mut tablet = Tablet::greeted(config("echo pid=$$.; exec sleep 1000"));
+        tablet.read_until("pid=");
+        let pid = tablet.read_until(".");
+        let pid = nix::unistd::Pid::from_raw(pid.trim_end_matches('.').parse().unwrap());
+        tablet.stream.write_all(&frame[..cut]).unwrap();
+        drop(tablet.stream);
+        let end = tablet.server.join().unwrap();
+        assert!(matches!(end, SessionEnd::Disconnected(_)), "{cut}: {end:?}");
+        assert_eq!(
+            nix::sys::signal::kill(pid, None),
+            Err(nix::errno::Errno::ESRCH)
+        );
+    }
+}
+
+/// 규격이 허용하는 가장 큰 `DATA`도 잃지 않고 전달한다.
+#[test]
+fn the_largest_input_frame_reaches_the_program() {
+    let mut tablet = Tablet::greeted(config(&format!(
+        "stty raw -echo; echo ready; head -c {MAX_PAYLOAD_LEN} | tr -d x | wc -c; echo end"
+    )));
+    tablet.read_until("ready");
+    tablet.send(&Packet::Data(vec![b'x'; MAX_PAYLOAD_LEN]));
+    let count = tablet.read_until("end");
+    assert_eq!(count.trim_end_matches("end").trim(), "0");
+    tablet.expect_close(CloseReason::ShellExited);
 }

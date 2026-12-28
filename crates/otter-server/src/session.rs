@@ -7,7 +7,6 @@
 use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use otter_proto::{
@@ -16,6 +15,7 @@ use otter_proto::{
 };
 
 use crate::mailbox::{Event, Hello, Mailbox};
+use crate::os;
 use crate::pty::{CommandSpec, InputQueue, KILL_GRACE, Pty};
 use crate::shutdown::Shutdown;
 
@@ -207,7 +207,7 @@ pub fn run(transport: Transport, config: &SessionConfig, shutdown: &Shutdown) ->
         let mailbox = mailbox.clone();
         move || mailbox.post(Event::Shutdown)
     });
-    thread::spawn({
+    let receiver = os::spawn("receive", {
         let (mailbox, inbound, outgoing) = (mailbox.clone(), inbound.clone(), outgoing.clone());
         let stall_limit = config.input_stall_limit;
         move || {
@@ -215,7 +215,7 @@ pub fn run(transport: Transport, config: &SessionConfig, shutdown: &Shutdown) ->
             mailbox.post(Event::LinkEnded(end));
         }
     });
-    thread::spawn({
+    let sender = os::spawn("send", {
         let (mailbox, outgoing) = (mailbox.clone(), outgoing.clone());
         move || {
             mailbox.post(match send(&mut writer, &outgoing) {
@@ -225,6 +225,12 @@ pub fn run(transport: Transport, config: &SessionConfig, shutdown: &Shutdown) ->
             outgoing.close();
         }
     });
+    if let Err(error) = receiver.and(sender) {
+        // 먼저 뜬 스레드가 있으면 이것으로 끝난다.
+        outgoing.close();
+        close_transport();
+        return SessionEnd::Failed(error);
+    }
 
     let mut session = Session {
         config,
@@ -305,7 +311,9 @@ fn receive(
                 // 화면으로 넘어가면 안 된다.
                 let full = result == Err(PushError::Full);
                 if full && !discarding {
-                    eprintln!("otter-cli: the program is not reading input; discarding the excess");
+                    os::log(format_args!(
+                        "the program is not reading input; discarding the excess"
+                    ));
                 }
                 discarding = full;
             }
@@ -465,6 +473,10 @@ impl Session<'_> {
 
         let deadline = deadline_after(self.config.ping_timeout);
         loop {
+            // 우편함은 시각보다 일을 먼저 본다. 크기 변경이 끊임없이 와도 제한 시간은 지킨다.
+            if Instant::now() >= deadline {
+                return Err(SessionEnd::PingTimeout);
+            }
             match self.mailbox.wait(Some(deadline)) {
                 Some(Event::InputSettled) => {
                     self.schedule_ping();
@@ -496,7 +508,7 @@ impl Session<'_> {
         if let Some(pty) = &self.pty
             && let Err(error) = pty.resize(size)
         {
-            eprintln!("otter-cli: cannot resize terminal: {error}");
+            os::log(format_args!("cannot resize terminal: {error}"));
         }
     }
 
@@ -517,6 +529,7 @@ impl Session<'_> {
             match self.mailbox.wait(Some(deadline)) {
                 Some(Event::Flushed) => deadline = deadline_after(LINGER),
                 Some(Event::LinkEnded(_)) | None => return,
+                Some(_) if Instant::now() >= deadline => return,
                 Some(_) => {}
             }
         }

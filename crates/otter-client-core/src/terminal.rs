@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::num::NonZeroU16;
 
 use otter_proto::TermSize;
@@ -76,6 +77,8 @@ impl Screen {
 /// 서버가 보낸 바이트를 해석한 화면.
 pub struct Terminal {
     parser: vt100::Parser<Replies>,
+    /// 지난 출력의 마지막 두 바이트. 글자가 패킷 경계에서 잘려도 알아보는 데 쓴다.
+    tail: [u8; 2],
 }
 
 impl Terminal {
@@ -88,6 +91,7 @@ impl Terminal {
                 scrollback,
                 Replies::default(),
             ),
+            tail: [0; 2],
         }
     }
 
@@ -95,8 +99,36 @@ impl Terminal {
     /// 답은 그대로 서버에 보내야 한다.
     #[must_use]
     pub fn process(&mut self, bytes: &[u8]) -> Vec<u8> {
-        self.parser.process(bytes);
+        let bytes = self.without_widening(bytes);
+        self.parser.process(&bytes);
         std::mem::take(&mut self.parser.callbacks_mut().pending)
+    }
+
+    /// 앞 글자를 이모지로 바꾸는 U+FE0F를, 글자 그대로 두는 U+FE0E로 바꾼다.
+    ///
+    /// `vt100`은 U+FE0F를 받으면 이미 놓은 글자의 폭을 바꾸는데, 그때 이웃 칸과 짝이 어긋나 이어지는
+    /// 평범한 출력에서 패닉한다. 서버의 `wcwidth`도 대개 폭을 바꾸지 않으므로, 한 칸으로 두는 편이 커서
+    /// 위치도 맞다. 둘은 UTF-8의 마지막 바이트만 다르다.
+    fn without_widening<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, [u8]> {
+        const HEAD: [u8; 2] = [0xEF, 0xB8];
+        // 거의 모든 출력은 여기서 끝난다.
+        if !bytes.contains(&0x8F) {
+            self.tail = match *bytes {
+                [] => self.tail,
+                [last] => [self.tail[1], last],
+                [.., before, last] => [before, last],
+            };
+            return Cow::Borrowed(bytes);
+        }
+        let mut bytes = Cow::Borrowed(bytes);
+        for index in 0..bytes.len() {
+            let byte = bytes[index];
+            if byte == 0x8F && self.tail == HEAD {
+                bytes.to_mut()[index] = 0x8E;
+            }
+            self.tail = [self.tail[1], byte];
+        }
+        bytes
     }
 
     pub fn resize(&mut self, size: TermSize) {
@@ -284,6 +316,22 @@ mod tests {
         assert!(otter.wide && otter.text == "🦦");
         assert_eq!(screen.cell(0, 4).unwrap().text, "y");
         assert_eq!(screen.text(), "e\u{301}x🦦y");
+    }
+
+    /// 이모지 변형 선택자는 폭을 바꾸지 않는다. 패킷 경계에서 잘려도 같다.
+    #[test]
+    fn emoji_presentation_does_not_widen_a_cell() {
+        let text = "❤\u{fe0f}x".as_bytes();
+        for cut in 0..=text.len() {
+            let mut terminal = Terminal::new(size(20, 4), 0);
+            let _ = terminal.process(&text[..cut]);
+            let _ = terminal.process(b"");
+            let _ = terminal.process(&text[cut..]);
+            let screen = terminal.snapshot();
+            let heart = screen.cell(0, 0).unwrap();
+            assert_eq!((&heart.text[..], heart.wide), ("❤\u{fe0e}", false), "{cut}");
+            assert_eq!(screen.cell(0, 1).unwrap().text, "x");
+        }
     }
 
     /// 마지막 한 칸에는 두 칸짜리 글자가 들어갈 수 없으므로 통째로 다음 줄에 놓인다.

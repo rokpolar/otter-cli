@@ -272,3 +272,22 @@ fn golden_file_matches() {
     }
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
+
+/// 가장 큰 화면의 모든 칸이 색과 결합 문자를 가진 최악의 경우.
+#[test]
+fn the_largest_screen_survives_the_round_trip() {
+    let mut output = String::new();
+    for cell in 0..1000 * 250 {
+        output.push_str(&format!("\x1b[38;5;{}me\u{301}\u{302}", cell % 256));
+    }
+    let snapshot = Snapshot {
+        generation: 1,
+        phase: ready(&"h".repeat(255), u8::MAX),
+        screen: screen(u16::MAX, u16::MAX, &output),
+    };
+    let decoded = decode(&encode(&snapshot));
+    assert_eq!(decoded.size, (1000, 250));
+    assert_eq!(decoded.hostname.len(), 255);
+    assert_eq!(decoded.cells.last().unwrap().text, "e\u{301}\u{302}");
+    assert!(decoded.cells == expected_cells(&snapshot.screen));
+}

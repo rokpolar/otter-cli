@@ -1,9 +1,10 @@
 use std::io;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
+
+use crate::os;
 
 type Notify = Box<dyn Fn() + Send>;
 
@@ -17,13 +18,13 @@ impl Shutdown {
         let shutdown = Self::default();
         let on_signal = shutdown.clone();
         let mut signals = Signals::new([SIGTERM, SIGINT, SIGHUP])?;
-        thread::spawn(move || {
+        os::spawn("signals", move || {
             for _ in signals.forever() {
                 if !on_signal.trigger() {
                     std::process::exit(0);
                 }
             }
-        });
+        })?;
         Ok(shutdown)
     }
 

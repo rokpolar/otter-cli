@@ -1,7 +1,7 @@
 //! 세션 번호의 수명과 fd 소유권. 소켓 쌍이 액세서리 fd를 대신한다. 소켓도 액세서리처럼 다른 스레드가
 //! 닫아도 막힌 읽기가 풀리지 않는다.
 
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener};
 use std::os::fd::IntoRawFd;
 use std::os::unix::net::UnixStream;
@@ -143,4 +143,73 @@ fn tcp_connects_by_name() {
         }
     ));
     sessions::destroy(handle);
+}
+
+/// UI 스레드의 입력, 세션 스레드의 화면 읽기, 케이블 분리가 겹치는 상황.
+#[test]
+fn calls_racing_with_destroy_and_unplugging_are_harmless() {
+    for round in 0..30 {
+        let (mut server, handle) = accessory(80, 24);
+        let session = greet(&mut server, handle);
+        thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    // 번호가 사라질 때까지 여러 함수를 섞어 부른다.
+                    while let Some(session) = sessions::get(handle) {
+                        let _ = session.send_text("x");
+                        session.resize(100, 30);
+                        session.scroll_to(3);
+                        session.snapshot();
+                    }
+                });
+            }
+            for _ in 0..2 {
+                scope.spawn(|| sessions::destroy(handle));
+            }
+            if round % 2 == 0 {
+                server.shutdown(Shutdown::Both).unwrap();
+            }
+        });
+        // 이미 끊었으면 실패하는 OS가 있다.
+        let _ = server.shutdown(Shutdown::Both);
+        assert!(session.wait_closed(WAIT).is_some());
+    }
+}
+
+#[test]
+fn handles_opened_at_the_same_time_are_distinct() {
+    let opened: Vec<_> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..16).map(|_| scope.spawn(|| accessory(80, 24))).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let unique: std::collections::HashSet<_> = opened.iter().map(|(_, handle)| handle).collect();
+    assert_eq!(unique.len(), opened.len());
+    assert!(!unique.contains(&0));
+    for (_, handle) in &opened {
+        sessions::destroy(*handle);
+        assert!(sessions::get(*handle).is_none());
+    }
+}
+
+/// 핸드셰이크 도중이나 프레임 중간에 뽑혀도 정리까지 마치고 fd를 놓는다.
+#[test]
+fn unplugging_at_any_point_releases_the_descriptor() {
+    let ready = Packet::Ready {
+        flags: ReadyFlags::default(),
+        hostname: "web1".into(),
+    };
+    let frame = ready.encode().unwrap();
+    for cut in 0..=frame.len() {
+        let (mut server, handle) = accessory(80, 24);
+        let session = sessions::get(handle).unwrap();
+        assert!(matches!(
+            read_packet(&mut server).unwrap(),
+            Packet::Hello { .. }
+        ));
+        server.write_all(&frame[..cut]).unwrap();
+        server.shutdown(Shutdown::Write).unwrap();
+        assert!(session.wait_closed(WAIT).is_some(), "{cut}");
+        assert_eq!(server.read(&mut [0]).unwrap(), 0, "{cut}");
+        sessions::destroy(handle);
+    }
 }

@@ -103,6 +103,14 @@ class NativeBridgeTest {
             }
             // 이모지는 자바와 Rust의 문자열 표현이 달라 변환이 필요하다.
             expectInput("한글 🦦\u0000") { NativeBridge.sendText(handle, "한글 🦦\u0000") }
+            // 짝이 없는 대리 문자는 UTF-8로 나타낼 수 없다. 예외나 중단 없이 다른 글자로 바뀌어야 한다.
+            for (broken in listOf("a\uD83Db", "a\uDDA6b", "\uD83D")) {
+                assertEquals(SendStatus.SENT, SendStatus.of(NativeBridge.paste(handle, broken)))
+                val sent = String(server.receive().second)
+                assertTrue(sent, sent.contains('\uFFFD'))
+            }
+            assertEquals(SendStatus.SENT, SendStatus.of(NativeBridge.sendKey(handle, 0xD800, 0)))
+            assertEquals(SendStatus.SENT, SendStatus.of(NativeBridge.sendText(handle, "")))
             expectInput("\u0003") { NativeBridge.sendKey(handle, 'ㅊ'.code, Mods.CTRL) }
             expectInput("\u001B[1;5A") { NativeBridge.sendKey(handle, Keys.UP, Mods.CTRL) }
             expectInput("\u001B[24~") { NativeBridge.sendKey(handle, Keys.function(12), 0) }

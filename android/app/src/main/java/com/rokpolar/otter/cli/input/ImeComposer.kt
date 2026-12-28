@@ -114,8 +114,8 @@ class ImeComposer(private val output: Output) {
         // 이미 보낸 글자가 지워지므로 더는 고칠 수 없다.
         sent = ""
         committed = ""
-        if (before > 0) output.backspace(before)
-        if (after > 0) output.delete(after)
+        if (before > 0) output.backspace(before.coerceAtMost(MAX_DELETE))
+        if (after > 0) output.delete(after.coerceAtMost(MAX_DELETE))
     }
 
     private fun sendChord(text: String) {
@@ -142,5 +142,10 @@ class ImeComposer(private val output: Output) {
         sent = ""
         pending = ""
         committed = ""
+    }
+
+    private companion object {
+        /** "모두 지우기"를 `Int.MAX_VALUE`로 부르는 키보드가 있다. 그만큼 키를 보내면 화면이 멈춘다. */
+        const val MAX_DELETE = 256
     }
 }

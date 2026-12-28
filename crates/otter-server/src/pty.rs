@@ -20,6 +20,8 @@ use nix::sys::termios::{InputFlags, SetArg, tcgetattr, tcsetattr};
 use nix::unistd::{Pid, pipe, read, setsid, write};
 use otter_proto::{DATA_CHUNK_LEN, Queue, TermSize, deadline_after};
 
+use crate::os;
+
 /// 셸 종료 후 남은 출력을 거두는 최대 시간. 백그라운드 작업이 계속 출력해도 여기서 끊는다.
 const DRAIN_LIMIT: Duration = Duration::from_millis(500);
 /// 이만큼 새 출력이 없으면 다 거둔 것으로 본다.
@@ -158,30 +160,38 @@ impl Pty {
         let draining = Arc::new(AtomicBool::new(false));
         let (reader_done_tx, reader_done) = mpsc::channel();
 
-        {
-            let (master, wake, draining) = (master.clone(), wake_reader.clone(), draining.clone());
-            thread::spawn(move || {
+        let pid = child.id();
+        let pty = Self {
+            master: master.clone(),
+            _slave: pair.slave,
+            child,
+            input: input.clone(),
+            wake,
+            draining: draining.clone(),
+            reader_done,
+        };
+        let started = os::spawn("pty-output", {
+            let (master, wake) = (master.clone(), wake_reader.clone());
+            move || {
                 pump_output(&master, &wake, &draining, on_output);
                 drop(master);
                 let _ = reader_done_tx.send(());
-            });
-        }
-        {
-            let (master, input) = (master.clone(), input.clone());
-            thread::spawn(move || pump_input(&master, &wake_reader, &input));
-        }
-        let pid = child.id();
-        thread::spawn(move || on_exit(wait_without_reaping(pid)));
-
-        Ok(Self {
-            master,
-            _slave: pair.slave,
-            child,
-            input,
-            wake,
-            draining,
-            reader_done,
+            }
         })
+        .and_then(|()| {
+            os::spawn("pty-input", move || {
+                pump_input(&master, &wake_reader, &input)
+            })
+        })
+        .and_then(|()| os::spawn("pty-wait", move || on_exit(wait_without_reaping(pid))));
+        match started {
+            Ok(()) => Ok(pty),
+            // 이미 실행된 로그인 프로그램을 돌보는 이 없이 남기지 않는다.
+            Err(error) => {
+                pty.terminate(KILL_GRACE);
+                Err(error)
+            }
+        }
     }
 
     /// 커널이 전경 프로세스 그룹에 `SIGWINCH`를 보낸다.
@@ -252,7 +262,7 @@ impl ProcessGroup {
                 return;
             }
         }
-        eprintln!("otter-cli: some processes in group {group} did not end");
+        os::log(format_args!("some processes in group {group} did not end"));
     }
 
     fn gone_within(&mut self, limit: Duration) -> bool {
@@ -277,7 +287,7 @@ impl ProcessGroup {
             Ok(None) => false,
             Ok(Some(_)) => killpg(Self::id(&self.leader), None) == Err(Errno::ESRCH),
             Err(error) => {
-                eprintln!("otter-cli: cannot check the login process: {error}");
+                os::log(format_args!("cannot check the login process: {error}"));
                 // 이미 거두어졌다면 그룹만 확인하면 되고, 그 밖의 오류에서는 끝났다고 가정하지 않는다.
                 error.raw_os_error() == Some(libc::ECHILD)
                     && killpg(Self::id(&self.leader), None) == Err(Errno::ESRCH)

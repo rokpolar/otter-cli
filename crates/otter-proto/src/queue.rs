@@ -84,7 +84,7 @@ impl<T> Queue<T> {
         self.changed.notify_all();
     }
 
-    /// 자리가 날 때까지 기다려 넣는다. 닫힐 때만 실패한다.
+    /// 자리가 날 때까지 기다려 넣는다. 닫히거나, 비어 있어도 들어갈 수 없는 크기일 때만 실패한다.
     pub fn push(&self, item: T) -> Result<(), PushError> {
         self.push_until(item, None)
     }
@@ -111,7 +111,8 @@ impl<T> Queue<T> {
                 break Ok(());
             }
             let wait = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-            if wait == Some(Duration::ZERO) {
+            // 상한보다 큰 항목은 기다려도 자리가 나지 않는다.
+            if weight > self.max_bytes || wait == Some(Duration::ZERO) {
                 break Err(PushError::Full);
             }
             if !blocked {
@@ -284,6 +285,44 @@ mod tests {
             empty.close();
             assert_eq!(popper.join().unwrap(), None);
         });
+    }
+
+    /// 기다리면 큐가 닫힐 때까지 영원히 막힌다.
+    #[test]
+    fn an_item_that_can_never_fit_is_refused_at_once() {
+        let queue = Queue::<Vec<u8>>::new(3, 10, Vec::len);
+        assert_eq!(queue.push(vec![0; 11]), Err(PushError::Full));
+        assert_eq!(
+            queue.push_timeout(vec![0; 11], Duration::MAX),
+            Err(PushError::Full)
+        );
+        assert_eq!(queue.push(vec![0; 10]), Ok(()));
+    }
+
+    /// 여러 스레드가 막힌 채 경쟁해도 항목을 잃거나 상한을 넘지 않고, 압력 표시도 제자리로 돌아온다.
+    #[test]
+    fn contended_pushes_keep_the_limits_and_lose_nothing() {
+        let queue = Queue::<Vec<u8>>::new(3, 10, Vec::len);
+        let popped = thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for len in 0..500 {
+                        queue.push(vec![0; len % 11]).unwrap();
+                    }
+                });
+            }
+            (0..2000)
+                .map(|_| {
+                    let state = queue.lock();
+                    assert!(state.items.len() <= 3 && state.bytes <= 10);
+                    drop(state);
+                    queue.pop().unwrap().len()
+                })
+                .sum::<usize>()
+        });
+        assert_eq!(popped, 4 * (0..500).map(|len| len % 11).sum::<usize>());
+        assert!(matches!(queue.pressure(), Pressure::Clear(_)));
+        assert_eq!(queue.lock().bytes, 0);
     }
 
     #[test]

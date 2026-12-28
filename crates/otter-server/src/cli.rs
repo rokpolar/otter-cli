@@ -1,4 +1,3 @@
-use std::fmt;
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -9,6 +8,7 @@ use clap::{Args, Parser, Subcommand};
 use otter_proto::{ReadyFlags, Transport};
 
 use crate::marker::{self, DEFAULT_MARKER_DIR, PortMarker};
+use crate::os::log;
 use crate::pty::CommandSpec;
 use crate::session::{self, SessionConfig, SessionEnd};
 use crate::shutdown::Shutdown;
@@ -163,11 +163,6 @@ pub fn run() -> ExitCode {
     }
 }
 
-/// udev와 systemd가 표준 오류를 저널에 기록한다.
-fn log(message: fmt::Arguments<'_>) {
-    eprintln!("otter-cli: {message}");
-}
-
 fn probe(address: UsbAddress, marker: Option<&PortMarker>) -> io::Result<()> {
     match usb::probe(address, marker)? {
         ProbeOutcome::Started { protocol } => {
@@ -221,16 +216,31 @@ fn serve_tcp(
 ) -> io::Result<()> {
     let listener = TcpListener::bind(address)?;
     // 포트 0으로 열었을 때도 실제 주소를 알 수 있도록 표준 출력에 알린다.
-    println!("listening on {}", listener.local_addr()?);
-    io::stdout().flush()?;
+    let mut stdout = io::stdout();
+    writeln!(stdout, "listening on {}", listener.local_addr()?)?;
+    stdout.flush()?;
     loop {
-        let (stream, peer) = listener.accept()?;
+        // 받아들이기 전이나 직후에 상대가 끊은 것은 그 연결만의 일이다.
+        let (stream, peer) = match listener.accept() {
+            Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => continue,
+            accepted => accepted?,
+        };
+        let transport = match Transport::tcp(stream) {
+            Ok(transport) => transport,
+            Err(error) => {
+                log(format_args!("{peer}: cannot use the connection: {error}"));
+                continue;
+            }
+        };
         log(format_args!("{peer}: connected"));
-        let end = session::run(Transport::tcp(stream)?, config, shutdown);
+        let end = session::run(transport, config, shutdown);
         let stop = once || matches!(end, SessionEnd::Shutdown);
         let result = report(end);
         if stop {
             return result;
+        }
+        if let Err(error) = result {
+            log(format_args!("session failed: {error}"));
         }
     }
 }
@@ -296,12 +306,13 @@ fn truncated(mut text: String, max_bytes: usize) -> String {
 
 fn print_status() -> ExitCode {
     let status = Status::inspect(Path::new("/"));
-    print!("{status}");
-    match status::active_consoles() {
-        None => println!("consoles:      unknown (systemd is not available)"),
-        Some(units) if units.is_empty() => println!("consoles:      none (dormant)"),
-        Some(units) => println!("consoles:      {}", units.join(", ")),
-    }
+    let consoles = match status::active_consoles() {
+        None => "unknown (systemd is not available)".into(),
+        Some(units) if units.is_empty() => "none (dormant)".into(),
+        Some(units) => units.join(", "),
+    };
+    // 읽는 쪽이 먼저 닫았어도(`status | head -1`) 결과는 종료 코드로 알린다.
+    let _ = writeln!(io::stdout(), "{status}consoles:      {consoles}");
     if status.is_ready() {
         ExitCode::SUCCESS
     } else {

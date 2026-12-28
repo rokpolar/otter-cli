@@ -12,6 +12,9 @@ class SessionKeeper(
     private val onExpired: () -> Unit,
 ) {
     interface Timer {
+        /** 기기가 잠든 시간까지 포함해 흐르는 시각(밀리초). */
+        val now: Long
+
         fun start(millis: Long, action: () -> Unit)
 
         fun cancel()
@@ -22,6 +25,7 @@ class SessionKeeper(
     private var isConnected = false
     private var needsService = false
     private var isCounting = false
+    private var countingSince = 0L
 
     /** 액세서리가 아닌 개발용 TCP 연결에는 서비스를 띄울 자격이 없다. */
     fun onStateChanged(state: ConsoleState, isAccessory: Boolean) {
@@ -35,6 +39,8 @@ class SessionKeeper(
     }
 
     fun onActivityShown() {
+        // 타이머는 기기가 잠든 동안 멈춘다. 깨어나 돌아왔을 때 이미 한도를 넘겼으면 여기서 끝낸다.
+        if (isCounting && timer.now - countingSince >= LIMIT_MILLIS) onExpired()
         visibleActivities++
         // 뒤에 있는 동안 연결되었다면 시스템이 서비스 시작을 막았을 수 있다.
         refreshService()
@@ -55,7 +61,12 @@ class SessionKeeper(
         val shouldCount = isConnected && visibleActivities == 0
         if (shouldCount == isCounting) return
         isCounting = shouldCount
-        if (shouldCount) timer.start(LIMIT_MILLIS, onExpired) else timer.cancel()
+        if (shouldCount) {
+            countingSince = timer.now
+            timer.start(LIMIT_MILLIS, onExpired)
+        } else {
+            timer.cancel()
+        }
     }
 
     companion object {

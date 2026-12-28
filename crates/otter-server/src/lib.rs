@@ -11,6 +11,7 @@ pub mod aoa;
 pub mod cli;
 mod mailbox;
 pub mod marker;
+mod os;
 pub mod pty;
 pub mod session;
 pub mod shutdown;

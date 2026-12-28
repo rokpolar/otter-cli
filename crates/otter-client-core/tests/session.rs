@@ -405,3 +405,49 @@ fn a_transferred_descriptor_is_closed_by_the_session() {
     let reason = CloseReason::Normal;
     assert_eq!(rest, Packet::Close { reason }.encode().unwrap());
 }
+
+/// 프레임을 해석할 수 없는 것과 도중에 끊긴 것은 원인이 다르므로 다르게 알린다.
+#[test]
+fn broken_frames_and_cut_frames_are_told_apart() {
+    let data = Packet::Data(b"hello".to_vec()).encode().unwrap();
+    for (bytes, is_violation) in [
+        (vec![0, 0, 0, 0], true),
+        (65_537u32.to_le_bytes().to_vec(), true),
+        (u32::MAX.to_le_bytes().to_vec(), true),
+        (vec![1, 0, 0, 0, 0x7F], true),
+        (vec![2, 0, 0, 0, 0x05, 1], true),
+        (data[..2].to_vec(), false),
+        (data[..5].to_vec(), false),
+        (data[..data.len() - 1].to_vec(), false),
+    ] {
+        let (mut server, session) = Server::accept(ClientConfig::default());
+        server.greet(&session);
+        server.0.write_all(&bytes).unwrap();
+        server.0.shutdown(std::net::Shutdown::Write).unwrap();
+        match session.wait_closed(WAIT).expect("closed in time") {
+            CloseCause::ProtocolError(_) => assert!(is_violation, "{bytes:?}"),
+            CloseCause::Disconnected(_) => assert!(!is_violation, "{bytes:?}"),
+            other => panic!("{bytes:?}: {other:?}"),
+        }
+    }
+}
+
+/// 질의를 쏟아 내면서 답을 받아 가지 않는 서버. 답은 상한까지만 쌓이고 세션은 계속 반응한다.
+#[test]
+fn unread_replies_are_bounded_and_do_not_stall_the_session() {
+    let (manual, session) = Manual::greeted(|| {});
+    let queries = Packet::Data("\x1b[c".repeat(2700).into());
+    for _ in 0..100 {
+        manual.deliver(&queries);
+    }
+    manual.deliver(&Packet::Data(b"done".to_vec()));
+    let deadline = Instant::now() + WAIT;
+    let mut seen = 0;
+    while session.snapshot().screen.text() != "done" {
+        assert!(Instant::now() < deadline, "session stalled");
+        seen = session.wait_update(seen, Duration::from_millis(100));
+    }
+    assert_eq!(session.paste(&"x".repeat(64 * 1024)), Err(SendError::Full));
+    session.close();
+    assert_eq!(session.phase(), Phase::Closing(CloseCause::Local));
+}

@@ -67,6 +67,14 @@ class ImeComposerTest {
         expect("ㄱ")
     }
 
+    @Test
+    fun clearingEverythingIsBounded() {
+        composer.deleteSurrounding(Int.MAX_VALUE, Int.MAX_VALUE)
+        expect("<BS*256>", "<DEL*256>")
+        composer.deleteSurrounding(-1, 0)
+        expect()
+    }
+
     /** "한" 뒤에 모음이 오면 받침이 다음 글자로 넘어간다. */
     @Test
     fun hangulSyllableSplitsWhileTyping() {
