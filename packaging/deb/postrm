@@ -14,3 +14,11 @@ if [ "$1" = remove ]; then
         udevadm control --reload || echo "otter-cli: cannot reload udev rules" >&2
     fi
 fi
+
+# 포트 표시를 정리한다. 업그레이드 중에는 열려 있는 콘솔이 쓰고 있으므로 남겨 둔다.
+case "$1" in
+remove | purge)
+    rm -rf /run/otter-cli/switched
+    rmdir /run/otter-cli 2>/dev/null || true
+    ;;
+esac

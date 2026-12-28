@@ -18,8 +18,9 @@ use otter_proto::{Transport, USB_TRANSFER_LEN, deadline_after};
 
 use crate::aoa::{
     self, ControlError, ControlPipe, DeviceSummary, EndpointError, InterfaceSummary, SkipReason,
-    SwitchOutcome, Verdict,
+    SwitchError, SwitchOutcome, Verdict,
 };
+use crate::marker::PortMarker;
 
 /// `probe` 전체의 제한 시간. udev가 끝나기를 기다리므로 짧아야 한다.
 const PROBE_LIMIT: Duration = Duration::from_millis(2500);
@@ -80,7 +81,9 @@ pub enum ProbeOutcome {
 }
 
 /// 장치가 안드로이드면 AOA 모드로 전환을 요청한다. 전환된 장치는 새 주소로 다시 나타난다.
-pub fn probe(address: UsbAddress) -> io::Result<ProbeOutcome> {
+///
+/// `marker`가 있으면 전환 요청 직전에 만들고, 장치가 요청을 거절하면 지운다.
+pub fn probe(address: UsbAddress, marker: Option<&PortMarker>) -> io::Result<ProbeOutcome> {
     let deadline = deadline_after(PROBE_LIMIT);
     let device = retry(PROBE_READY_LIMIT, || {
         open(address).map(|(_, device)| device)
@@ -90,12 +93,30 @@ pub fn probe(address: UsbAddress) -> io::Result<ProbeOutcome> {
         Verdict::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
         Verdict::Candidate => {}
     }
-    match aoa::switch_to_accessory(&mut NusbControl { device, deadline }) {
-        Ok(SwitchOutcome::Started { protocol }) => Ok(ProbeOutcome::Started { protocol }),
-        Ok(SwitchOutcome::Unsupported) => Ok(ProbeOutcome::Unsupported),
-        Ok(SwitchOutcome::UnexpectedReply(reply)) => Ok(ProbeOutcome::UnexpectedReply(reply)),
-        Err(error) => Err(io::Error::other(error.to_string())),
-    }
+    Ok(
+        match switch_with_marker(&mut NusbControl { device, deadline }, marker)? {
+            SwitchOutcome::Started { protocol } => ProbeOutcome::Started { protocol },
+            SwitchOutcome::Unsupported => ProbeOutcome::Unsupported,
+            SwitchOutcome::UnexpectedReply(reply) => ProbeOutcome::UnexpectedReply(reply),
+        },
+    )
+}
+
+fn switch_with_marker<P: ControlPipe>(
+    pipe: &mut P,
+    marker: Option<&PortMarker>,
+) -> io::Result<SwitchOutcome> {
+    let write = || marker.map_or(Ok(()), PortMarker::write);
+    aoa::switch_to_accessory_with_hook(pipe, write).map_err(|error| {
+        let mut message = error.to_string();
+        // 남겨 두면 나중에 다른 프로그램이 이 포트에서 전환한 장치를 우리 것으로 오인한다.
+        if let (SwitchError::Start(_), Some(marker)) = (&error, marker)
+            && let Err(error) = marker.clear()
+        {
+            message.push_str(&format!("; could not remove the port marker: {error}"));
+        }
+        io::Error::other(message)
+    })
 }
 
 /// 액세서리 모드 장치의 Bulk 엔드포인트를 연다.
@@ -418,5 +439,61 @@ mod tests {
             Err(io::ErrorKind::ConnectionReset.into())
         });
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
+    }
+
+    /// 지정한 `START` 응답을 돌려주고, 그 순간 표시 파일이 있었는지 기록하는 장치.
+    struct FakePipe<'a> {
+        start: Result<(), TransferError>,
+        marker: &'a PortMarker,
+        marked_at_start: Option<bool>,
+    }
+
+    impl ControlPipe for FakePipe<'_> {
+        type Error = TransferError;
+
+        fn vendor_in(&mut self, _: u8, _: u16) -> Result<Vec<u8>, TransferError> {
+            Ok(vec![2, 0])
+        }
+
+        fn vendor_out(&mut self, request: u8, _: u16, _: &[u8]) -> Result<(), TransferError> {
+            let marked = self.marker.dir.join(&self.marker.port).exists();
+            if request == 53 {
+                self.marked_at_start = Some(marked);
+                return self.start;
+            }
+            assert!(!marked, "marked before the strings were sent");
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_marker_survives_only_an_accepted_start() {
+        let dir = std::env::temp_dir().join(format!("otter-cli-usb-marker-{}", std::process::id()));
+        let marker = PortMarker {
+            dir: dir.clone(),
+            port: "1-4.2".into(),
+        };
+        for (start, kept) in [
+            (Ok(()), true),
+            (Err(TransferError::Disconnected), true),
+            (Err(TransferError::Stall), false),
+            (Err(TransferError::Cancelled), false),
+        ] {
+            let mut pipe = FakePipe {
+                start,
+                marker: &marker,
+                marked_at_start: None,
+            };
+            let result = switch_with_marker(&mut pipe, Some(&marker));
+            assert_eq!(result.is_ok(), kept, "{start:?}");
+            assert_eq!(pipe.marked_at_start, Some(true), "{start:?}");
+            assert_eq!(dir.join("1-4.2").exists(), kept, "{start:?}");
+            marker.clear().unwrap();
+
+            pipe.marked_at_start = None;
+            assert_eq!(switch_with_marker(&mut pipe, None).is_ok(), kept);
+            assert_eq!(pipe.marked_at_start, Some(false), "{start:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

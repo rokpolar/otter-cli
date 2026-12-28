@@ -1,13 +1,14 @@
 use std::fmt;
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use otter_proto::{ReadyFlags, Transport};
 
+use crate::marker::{self, DEFAULT_MARKER_DIR, PortMarker};
 use crate::pty::CommandSpec;
 use crate::session::{self, SessionConfig, SessionEnd};
 use crate::shutdown::Shutdown;
@@ -39,6 +40,22 @@ enum CliCommand {
         bus: u8,
         #[arg(long)]
         dev: u8,
+        /// Kernel name of the USB port, e.g. 1-4.2; marked as switched by us
+        /// right before the device is told to switch
+        #[arg(long, value_parser = parse_port)]
+        port: Option<String>,
+        /// Directory holding the port markers
+        #[arg(long, value_name = "DIR", default_value = DEFAULT_MARKER_DIR, hide = true, requires = "port")]
+        marker_dir: PathBuf,
+    },
+    /// Forget that the device on a USB port was switched by us (run by udev)
+    ClearMarker {
+        /// Kernel name of the USB port, e.g. 1-4.2
+        #[arg(long, value_parser = parse_port)]
+        port: String,
+        /// Directory holding the port markers
+        #[arg(long, value_name = "DIR", default_value = DEFAULT_MARKER_DIR, hide = true)]
+        marker_dir: PathBuf,
     },
     /// Serve a login terminal to one tablet (run by systemd)
     Serve(ServeArgs),
@@ -105,6 +122,10 @@ fn parse_command(text: &str) -> Result<Argv, String> {
     }
 }
 
+fn parse_port(text: &str) -> Result<String, String> {
+    marker::validate_port(text).map(String::from)
+}
+
 /// TCP에는 암호화도 상대 확인도 없으므로 같은 기기에서만 접속할 수 있게 한다.
 fn parse_loopback(text: &str) -> Result<SocketAddr, String> {
     let address: SocketAddr = text.parse().map_err(|error| format!("{error}"))?;
@@ -117,7 +138,19 @@ fn parse_loopback(text: &str) -> Result<SocketAddr, String> {
 
 pub fn run() -> ExitCode {
     let result = match Cli::parse().command {
-        CliCommand::Probe { bus, dev } => probe(UsbAddress { bus, dev }),
+        CliCommand::Probe {
+            bus,
+            dev,
+            port,
+            marker_dir,
+        } => {
+            let marker = port.map(|port| PortMarker {
+                dir: marker_dir,
+                port,
+            });
+            probe(UsbAddress { bus, dev }, marker.as_ref())
+        }
+        CliCommand::ClearMarker { port, marker_dir } => marker::clear_marker(&marker_dir, &port),
         CliCommand::Serve(args) => serve(args),
         CliCommand::Status => return print_status(),
     };
@@ -135,8 +168,8 @@ fn log(message: fmt::Arguments<'_>) {
     eprintln!("otter-cli: {message}");
 }
 
-fn probe(address: UsbAddress) -> io::Result<()> {
-    match usb::probe(address)? {
+fn probe(address: UsbAddress, marker: Option<&PortMarker>) -> io::Result<()> {
+    match usb::probe(address, marker)? {
         ProbeOutcome::Started { protocol } => {
             log(format_args!(
                 "{address}: requested accessory mode (AOA {protocol}); it reappears as 18d1:2d0x"
@@ -295,12 +328,56 @@ mod tests {
     fn zero_padded_kernel_numbers_are_decimal() {
         assert!(matches!(
             parse("probe --bus 001 --dev 010").unwrap().command,
-            CliCommand::Probe { bus: 1, dev: 10 }
+            CliCommand::Probe {
+                bus: 1,
+                dev: 10,
+                port: None,
+                ..
+            }
         ));
         assert_eq!(
             serve_args("serve --device 001-010").target.device,
             Some(UsbAddress { bus: 1, dev: 10 })
         );
+    }
+
+    #[test]
+    fn port_markers_parse() {
+        for (dir_option, expected_dir) in [
+            ("", DEFAULT_MARKER_DIR),
+            (" --marker-dir /tmp/markers", "/tmp/markers"),
+        ] {
+            let args = format!("probe --bus 1 --dev 5 --port 1-4.2{dir_option}");
+            match parse(&args).unwrap().command {
+                CliCommand::Probe {
+                    bus: 1,
+                    dev: 5,
+                    port,
+                    marker_dir,
+                } => {
+                    assert_eq!(port.as_deref(), Some("1-4.2"));
+                    assert_eq!(marker_dir, Path::new(expected_dir));
+                }
+                other => panic!("{other:?}"),
+            }
+            let args = format!("clear-marker --port 1-4.2{dir_option}");
+            match parse(&args).unwrap().command {
+                CliCommand::ClearMarker { port, marker_dir } => {
+                    assert_eq!(port, "1-4.2");
+                    assert_eq!(marker_dir, Path::new(expected_dir));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        for bad in [
+            "probe --bus 1 --dev 5 --port ../x",
+            "probe --bus 1 --dev 5 --port ",
+            "probe --bus 1 --dev 5 --marker-dir /tmp",
+            "clear-marker",
+            "clear-marker --port 1-4/foo",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

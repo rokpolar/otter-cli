@@ -3,6 +3,7 @@
 //! 실제 USB 접근은 [`ControlPipe`] 뒤에 숨겨 어느 OS에서나 단위 테스트할 수 있다.
 
 use std::fmt;
+use std::io;
 use std::ops::RangeInclusive;
 
 const REQUEST_GET_PROTOCOL: u8 = 51;
@@ -220,7 +221,12 @@ pub enum SwitchOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchError<E> {
     GetProtocol(E),
-    SendString { index: usize, error: E },
+    SendString {
+        index: usize,
+        error: E,
+    },
+    /// `START` 직전 준비가 실패해 `START`를 보내지 않음.
+    BeforeStart(String),
     Start(E),
 }
 
@@ -231,6 +237,7 @@ impl<E: fmt::Display> fmt::Display for SwitchError<E> {
             Self::SendString { index, error } => {
                 write!(f, "AOA SEND_STRING {index} failed: {error}")
             }
+            Self::BeforeStart(error) => write!(f, "AOA START not sent: {error}"),
             Self::Start(error) => write!(f, "AOA START failed: {error}"),
         }
     }
@@ -239,6 +246,17 @@ impl<E: fmt::Display> fmt::Display for SwitchError<E> {
 /// `GET_PROTOCOL` → `SEND_STRING` ×6 → `START`.
 pub fn switch_to_accessory<P: ControlPipe>(
     pipe: &mut P,
+) -> Result<SwitchOutcome, SwitchError<P::Error>> {
+    switch_to_accessory_with_hook(pipe, || Ok(()))
+}
+
+/// [`switch_to_accessory`]와 같되, `START`를 보내기 직전에 `before_start`를 한 번 부른다.
+///
+/// `START`를 받은 장치는 곧바로 다시 나타날 수 있으므로, 그 전에 끝나 있어야 하는 일을 여기서
+/// 한다. [`SwitchError::Start`]로 실패하면 되돌리는 것은 호출자의 몫이다.
+pub fn switch_to_accessory_with_hook<P: ControlPipe>(
+    pipe: &mut P,
+    before_start: impl FnOnce() -> io::Result<()>,
 ) -> Result<SwitchOutcome, SwitchError<P::Error>> {
     let reply = match pipe.vendor_in(REQUEST_GET_PROTOCOL, 2) {
         Ok(reply) => reply,
@@ -259,6 +277,7 @@ pub fn switch_to_accessory<P: ControlPipe>(
         pipe.vendor_out(REQUEST_SEND_STRING, index as u16, &terminated)
             .map_err(|error| SwitchError::SendString { index, error })?;
     }
+    before_start().map_err(|error| SwitchError::BeforeStart(error.to_string()))?;
     match pipe.vendor_out(REQUEST_START, 0, &[]) {
         // 상태 단계가 끝나기 전에 재열거를 시작하는 기기가 있다.
         Err(error) if !error.is_disconnect() => Err(SwitchError::Start(error)),
@@ -571,5 +590,66 @@ mod tests {
             switch_to_accessory(&mut pipe(Ok(vec![1, 0]), Some((6, FakeError::Gone)))),
             Ok(SwitchOutcome::Started { protocol: 1 })
         );
+    }
+
+    /// 훅이 불린 횟수를 결과와 함께 돌려준다.
+    fn switch_counting(
+        fake: &mut FakePipe,
+    ) -> (Result<SwitchOutcome, SwitchError<FakeError>>, u32) {
+        let mut calls = 0;
+        let result = switch_to_accessory_with_hook(fake, || {
+            calls += 1;
+            Ok(())
+        });
+        (result, calls)
+    }
+
+    #[test]
+    fn hook_is_not_called_unless_start_is_next() {
+        for reply in [
+            Err(FakeError::Gone),
+            Err(FakeError::Stall),
+            Ok(vec![0, 0]),
+            Ok(vec![3, 0]),
+        ] {
+            assert_eq!(switch_counting(&mut pipe(reply, None)).1, 0);
+        }
+        for error in [FakeError::Stall, FakeError::Gone] {
+            for index in 0..6 {
+                let mut fake = pipe(Ok(vec![2, 0]), Some((index, error)));
+                assert_eq!(
+                    switch_counting(&mut fake),
+                    (Err(SwitchError::SendString { index, error }), 0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hook_is_called_once_whatever_start_returns() {
+        let started = Ok(SwitchOutcome::Started { protocol: 2 });
+        for (fail_at, expected) in [
+            (None, started.clone()),
+            (Some((6, FakeError::Gone)), started),
+            (
+                Some((6, FakeError::Stall)),
+                Err(SwitchError::Start(FakeError::Stall)),
+            ),
+        ] {
+            let mut fake = pipe(Ok(vec![2, 0]), fail_at);
+            assert_eq!(switch_counting(&mut fake), (expected, 1));
+        }
+    }
+
+    /// 훅이 실패한 시점에 문자열 6개는 이미 나갔고 `START`는 나가지 않았어야 한다.
+    #[test]
+    fn a_failed_hook_stops_between_the_strings_and_start() {
+        let mut fake = pipe(Ok(vec![2, 0]), None);
+        assert_eq!(
+            switch_to_accessory_with_hook(&mut fake, || Err(io::Error::other("disk full"))),
+            Err(SwitchError::BeforeStart("disk full".into()))
+        );
+        let requests: Vec<u8> = fake.sent.iter().map(|sent| sent.0).collect();
+        assert_eq!(requests, [REQUEST_SEND_STRING; 6]);
     }
 }
