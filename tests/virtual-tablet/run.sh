@@ -7,7 +7,7 @@
 # 특권 컨테이너는 호스트의 커널을 그대로 쓴다. 비어 있는 vhci 포트만 골라 쓰고 직접 연결한 포트만
 # 떼지만, 시험하는 동안 가상 USB 장치가 호스트에도 나타나므로 운영 서버에서는 실행하지 않는다.
 #
-#   tests/virtual-tablet/run.sh dist/otter-cli_0.1.0_arm64.deb
+#   tests/virtual-tablet/run.sh dist/otter-cli_0.2.0_arm64.deb
 set -euo pipefail
 
 deb=${1:?usage: run.sh <otter-cli .deb for this machine>}

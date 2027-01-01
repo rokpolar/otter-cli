@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # 새 clippy 린트 때문에 CI가 갑자기 깨지지 않도록 고정한다. Cargo.toml의 rust-version 이상이어야 한다.
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  packaging:
+    name: Packaging & udev
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check shell scripts
+        run: |
+          shellcheck packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm \
+            packaging/deb/build-deb.sh tests/virtual-tablet/run.sh
+          for script in packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm; do
+            sh -n "$script"
+          done
+          # 이 둘은 bash 스크립트이다.
+          for script in packaging/deb/build-deb.sh tests/virtual-tablet/run.sh; do
+            bash -n "$script"
+          done
+      - name: Verify udev rules
+        # 오류, 경고, 스타일 문제가 하나라도 있으면 종료 코드가 1이다(systemd 255).
+        run: |
+          command -v udevadm || { sudo apt-get update && sudo apt-get install -y udev; }
+          udevadm --version
+          udevadm verify packaging/udev/70-otter-cli.rules
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+      - name: Build packages
+        run: packaging/deb/build-deb.sh all
+      - name: Inspect packages
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          for arch in amd64 arm64; do
+            deb=dist/otter-cli_${version}_$arch.deb
+            echo "::group::$deb"
+            dpkg-deb -I "$deb"
+            dpkg-deb -c "$deb" | tee contents.txt
+            echo "::endgroup::"
+
+            test "$(dpkg-deb -f "$deb" Version)" = "$version"
+            test "$(dpkg-deb -f "$deb" Architecture)" = "$arch"
+            for path in usr/bin/otter-cli usr/lib/udev/rules.d/70-otter-cli.rules \
+              usr/lib/systemd/system/otter-cli@.service usr/share/doc/otter-cli/copyright; do
+              grep -qF " ./$path" contents.txt || { echo "::error::$deb: missing $path"; exit 1; }
+            done
+
+            # 관리 스크립트와 포트 표시를 쓰는 udev 규칙이 저장소의 것과 같은지 확인한다.
+            rm -rf unpacked
+            dpkg-deb -R "$deb" unpacked
+            for script in postinst prerm postrm; do
+              test -x "unpacked/DEBIAN/$script"
+              cmp "packaging/deb/$script" "unpacked/DEBIAN/$script"
+            done
+            rules=unpacked/usr/lib/udev/rules.d/70-otter-cli.rules
+            cmp packaging/udev/70-otter-cli.rules "$rules"
+            grep -qF 'TEST=="/run/otter-cli/switched/%k"' "$rules"
+          done
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;36.0.0"
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Build the host JNI library
+        run: cargo build --locked -p otter-client-jni
+      - name: Unit tests
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest -PhostJniDir=../target/debug
+      - name: Check that no test was skipped
+        working-directory: android/app/build/test-results/testDebugUnitTest
+        run: |
+          test -f TEST-com.rokpolar.otter.cli.NativeBridgeTest.xml
+          if grep -H '<skipped' ./*.xml; then
+            echo "::error::some unit tests were skipped"
+            exit 1
+          fi
+      - name: Lint
+        working-directory: android
+        run: ./gradlew --no-daemon :app:lintDebug

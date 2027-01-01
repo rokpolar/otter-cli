@@ -14,7 +14,7 @@
 [릴리스](https://github.com/rokpolar/otter-cli/releases/latest)에서 서버에 맞는 `.deb`(x86_64는 `amd64`, ARM은 `arm64`)를 받아 설치합니다.
 
 ```sh
-sudo apt install ./otter-cli_0.1.0_amd64.deb
+sudo apt install ./otter-cli_0.2.0_amd64.deb
 otter-cli status
 ```
 
@@ -124,7 +124,7 @@ TCP 모드는 암호화하지 않으므로 루프백 주소만 허용합니다. 
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-tests/virtual-tablet/run.sh dist/otter-cli_0.1.0_arm64.deb   # Docker 필요
+tests/virtual-tablet/run.sh dist/otter-cli_0.2.0_arm64.deb   # Docker 필요
 ```
 
 안드로이드 앱의 단위 테스트입니다. `-PhostJniDir`를 주면 개발 컴퓨터용으로 빌드한 Rust 라이브러리를 JVM에서 실제로 불러 JNI 경계까지 확인하고, 빼면 그 테스트만 건너뜁니다.
